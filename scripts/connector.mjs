@@ -21949,7 +21949,9 @@ var entitySchema = external_exports.object({ id: key, kind, name: external_expor
 var relationSchema = external_exports.object({ id: key, kind, from: key, to: key.optional(), targetName: external_exports.string().min(1).max(300).optional(), range: locationSchema.optional(), provenance: provenanceSchema }).strict().refine((r) => r.to || r.targetName, { message: "A relationship needs a target or unresolved targetName" });
 var snapshotSchema = external_exports.object({ schemaVersion: external_exports.literal(1), repositoryId: key, revision: external_exports.string().min(1).max(300), artifacts: external_exports.array(artifactSchema).max(5e3), entities: external_exports.array(entitySchema).max(3e4), relations: external_exports.array(relationSchema).max(6e4) }).strict();
 var syncSchema = external_exports.object({ projectId: external_exports.string(), expectedSnapshot: external_exports.string().nullable(), snapshot: snapshotSchema }).strict();
-var flowSchema = external_exports.object({ projectId: external_exports.string(), pipelineId: external_exports.string().default("main"), intent: external_exports.string().min(1).max(4e3), requestKey: external_exports.string().min(1).max(160), expectedVersion: external_exports.string().optional(), seedIds: external_exports.array(key).max(20).default([]), allowEvidence: external_exports.boolean().default(false), view: external_exports.enum(["structure", "flow"]).default("structure") }).strict();
+var localPathsSchema = external_exports.array(external_exports.string().max(600).refine((path) => safeRelativePath(path))).max(8);
+var flowSchema = external_exports.object({ projectId: external_exports.string(), pipelineId: external_exports.string().default("main"), intent: external_exports.string().min(1).max(4e3), requestKey: external_exports.string().min(1).max(160), expectedVersion: external_exports.string().optional(), seedIds: external_exports.array(key).max(20).default([]), allowEvidence: external_exports.boolean().default(false), onDemandIndex: external_exports.boolean().optional(), refreshPaths: localPathsSchema.optional(), view: external_exports.enum(["structure", "flow"]).default("structure") }).strict();
+var indexSupplySchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), requestId: key, snapshot: snapshotSchema.nullable() }).strict();
 var evidenceSchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), files: external_exports.array(external_exports.object({ requestId: key, artifactId: key, hash: external_exports.string().regex(/^[a-f0-9]{64}$/), path: external_exports.string().max(600), startLine: external_exports.number().int().positive(), endLine: external_exports.number().int().positive(), content: external_exports.string(), truncated: external_exports.boolean().optional() }).strict()).max(8) }).strict();
 var hash2 = (value) => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 var stableId = (...parts) => hash2(parts).slice(0, 32);
@@ -22342,20 +22344,24 @@ async function boundedRead(root2, path, { maxBytes = 1e6 } = {}) {
   if (buffer.length > maxBytes || buffer.includes(0)) throw Error("Binary or oversized artifact excluded");
   return buffer.toString("utf8");
 }
-async function scanWorkspace(root2, { registry: registry2 = new AdapterRegistry(), repositoryId, maxFiles = 2e3, maxBytes = 1e6, exclude = [] } = {}) {
+async function scanWorkspace(root2, { registry: registry2 = new AdapterRegistry(), repositoryId, maxFiles = 2e3, maxBytes = 1e6, exclude = [], paths } = {}) {
   root2 = await realpath(root2);
   repositoryId ??= stableId("workspace", root2);
   const artifacts = [], entities = [], relations = [], warnings = [], filePaths = [];
   const own2 = (adapter2) => ({ adapter: adapter2, method: "extracted", resolution: "resolved" });
+  const addDirectory = (path) => {
+    const id = stableId(repositoryId, path), parent = path.includes("/") ? stableId(repositoryId, path.slice(0, path.lastIndexOf("/"))) : null;
+    entities.push({ id, kind: "directory", name: basename(path), ...parent ? { parentId: parent } : {}, tags: [], provenance: own2("filesystem-v1") });
+    if (parent) relations.push({ id: stableId(parent, id, "contains"), kind: "contains", from: parent, to: id, provenance: own2("filesystem-v1") });
+  };
+  const excluded = (path) => exclude.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
   const walk = async (dir) => {
     for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       const absolute = resolve(dir, entry.name), path = relative(root2, absolute).split(sep).join("/");
-      if (entry.isSymbolicLink() || exclude.some((prefix) => path === prefix || path.startsWith(prefix + "/"))) continue;
+      if (entry.isSymbolicLink() || excluded(path)) continue;
       if (entry.isDirectory()) {
         if (excludedDirectories.has(entry.name)) continue;
-        const id = stableId(repositoryId, path), parent = path.includes("/") ? stableId(repositoryId, path.slice(0, path.lastIndexOf("/"))) : null;
-        entities.push({ id, kind: "directory", name: entry.name, ...parent ? { parentId: parent } : {}, tags: [], provenance: own2("filesystem-v1") });
-        if (parent) relations.push({ id: stableId(parent, id, "contains"), kind: "contains", from: parent, to: id, provenance: own2("filesystem-v1") });
+        addDirectory(path);
         await walk(absolute);
       } else if (entry.isFile() && !excludedFile(entry.name)) {
         if (filePaths.length >= maxFiles) throw Error("Workspace exceeds maxFiles; narrow the root or raise the explicit local limit");
@@ -22363,7 +22369,12 @@ async function scanWorkspace(root2, { registry: registry2 = new AdapterRegistry(
       }
     }
   };
-  await walk(root2);
+  if (paths === void 0) await walk(root2);
+  else {
+    if (!Array.isArray(paths) || paths.length < 1 || paths.length > 12 || !paths.every((path) => safeRelativePath(path) && path.length <= 600)) throw Error("Provide one to twelve repository-relative file paths");
+    filePaths.push(...[...new Set(paths)].filter((path) => !excluded(path)).sort());
+  }
+  const addedDirectories = /* @__PURE__ */ new Set();
   for (const path of filePaths) {
     let text;
     try {
@@ -22371,6 +22382,15 @@ async function scanWorkspace(root2, { registry: registry2 = new AdapterRegistry(
     } catch {
       warnings.push({ path, code: "skipped_unreadable_binary_or_oversized" });
       continue;
+    }
+    if (paths !== void 0) {
+      const parts = path.split("/");
+      for (let depth = 1; depth < parts.length; depth++) {
+        const directory = parts.slice(0, depth).join("/");
+        if (addedDirectories.has(directory)) continue;
+        addDirectory(directory);
+        addedDirectories.add(directory);
+      }
     }
     const id = stableId(repositoryId, path), adapter2 = registry2.find(path), parent = path.includes("/") ? stableId(repositoryId, path.slice(0, path.lastIndexOf("/"))) : null;
     const artifact = { id, path, format: extname(path).slice(1) || "text", hash: hash2(text), lineCount: text.split("\n").length, adapter: adapter2?.id ?? "filesystem-v1", status: adapter2 ? "indexed" : "uninterpreted" };
@@ -22394,8 +22414,8 @@ async function scanWorkspace(root2, { registry: registry2 = new AdapterRegistry(
 var args = process.argv.slice(2);
 var command = args.shift();
 var rootIndex = args.indexOf("--root");
-if (!["scan", "evidence"].includes(command) || rootIndex < 0 || !args[rootIndex + 1]) {
-  throw Error("Usage: node connector.mjs scan|evidence --root DIR [--allow-evidence]. Evidence requests are a JSON array on stdin.");
+if (!["workspace", "scan", "scan-files", "evidence"].includes(command) || rootIndex < 0 || !args[rootIndex + 1]) {
+  throw Error("Usage: node connector.mjs workspace|scan|scan-files|evidence --root DIR [--allow-evidence]. File paths or evidence requests are JSON arrays on stdin.");
 }
 var root = await realpath2(resolve2(args[rootIndex + 1]));
 var state = join(root, ".denest");
@@ -22409,7 +22429,15 @@ async function save(name, data) {
 await writeFile(join(state, ".gitignore"), "*\n", { flag: "wx" }).catch((error62) => {
   if (error62.code !== "EEXIST") throw error62;
 });
-if (command === "scan") {
+async function readRequest() {
+  let input2 = "";
+  for await (const chunk of process.stdin) {
+    input2 += chunk;
+    if (Buffer.byteLength(input2) > 32768) throw Error("Request exceeds the local limit");
+  }
+  return JSON.parse(input2);
+}
+if (command !== "evidence") {
   const identityPath = join(state, "workspace.json");
   await writeFile(identityPath, JSON.stringify({ workspaceId: randomUUID() }) + "\n", { flag: "wx", mode: 384 }).catch((error62) => {
     if (error62.code !== "EEXIST") throw error62;
@@ -22417,17 +22445,18 @@ if (command === "scan") {
   if ((await lstat2(identityPath)).isSymbolicLink()) throw Error("Workspace identity cannot be a symbolic link");
   const { workspaceId } = JSON.parse(await readFile2(identityPath, "utf8"));
   if (typeof workspaceId !== "string" || !/^[\w-]{1,100}$/.test(workspaceId)) throw Error("Invalid local workspace identity");
-  const { snapshot, warnings } = await scanWorkspace(root, { repositoryId: workspaceId });
-  await save("snapshot.json", snapshot);
-  console.log(JSON.stringify({ workspaceId, snapshotPath: join(state, "snapshot.json"), artifacts: snapshot.artifacts.length, entities: snapshot.entities.length, warnings }));
+  if (command === "workspace") {
+    console.log(JSON.stringify({ workspaceId }));
+  } else {
+    const paths = command === "scan-files" ? await readRequest() : void 0;
+    const { snapshot, warnings } = await scanWorkspace(root, { repositoryId: workspaceId, paths });
+    const name = command === "scan-files" ? `selection.${randomUUID()}.json` : "snapshot.json";
+    await save(name, snapshot);
+    console.log(JSON.stringify({ workspaceId, snapshotPath: join(state, name), artifacts: snapshot.artifacts.length, entities: snapshot.entities.length, warnings }));
+  }
 } else {
   if (!args.includes("--allow-evidence")) throw Error("Source excerpt sharing requires --allow-evidence after user authorization");
-  let input2 = "";
-  for await (const chunk of process.stdin) {
-    input2 += chunk;
-    if (Buffer.byteLength(input2) > 32768) throw Error("Evidence requests exceed the local limit");
-  }
-  const requests = JSON.parse(input2);
+  const requests = await readRequest();
   if (!Array.isArray(requests) || requests.length < 1 || requests.length > 4) throw Error("Expected one to four evidence requests");
   const files = [];
   let remaining = 24e3;

@@ -50,7 +50,7 @@ The hosted service performs retrieval, graph generation and planning. The public
 
 ## Local helper
 
-Run `node scripts/connector.mjs scan --root <project-directory>` from the installed plugin directory. The output identifies the local metadata snapshot and stable workspace ID. The bundled skill handles sending that snapshot and requesting a graph.
+For on-demand indexing, the bundled skill reuses existing metadata and fills gaps from selected files when DeNest requests it. The connector reads only those paths and returns structural metadata. Run `node scripts/connector.mjs scan --root <project-directory>` from the installed plugin directory when you specifically want a full local metadata snapshot.
 
 For an authorized evidence request, pass its JSON request array on standard input to `node scripts/connector.mjs evidence --root <project-directory> --allow-evidence`. It writes a bounded local evidence packet. Remove the local `.denest/evidence.json` after use.
 
