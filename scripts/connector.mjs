@@ -22411,62 +22411,95 @@ async function scanWorkspace(root2, { registry: registry2 = new AdapterRegistry(
 }
 
 // remote-plugin/connector.mjs
-var args = process.argv.slice(2);
-var command = args.shift();
-var rootIndex = args.indexOf("--root");
-if (!["workspace", "scan", "scan-files", "evidence"].includes(command) || rootIndex < 0 || !args[rootIndex + 1]) {
-  throw Error("Usage: node connector.mjs workspace|scan|scan-files|evidence --root DIR [--allow-evidence]. File paths or evidence requests are JSON arrays on stdin.");
+{
+const args = process.argv.slice(2);
+const command = args.shift();
+const rootIndex = args.indexOf('--root');
+const upload = ['upload-snapshot','upload-index','upload-evidence'].includes(command);
+if ((!['workspace', 'scan', 'scan-files', 'evidence'].includes(command) && !upload) || rootIndex < 0 || !args[rootIndex + 1]) {
+  throw Error('Usage: node connector.mjs workspace|scan|scan-files|evidence|upload-snapshot|upload-index|upload-evidence --root DIR [--allow-evidence]. Upload inputs are JSON on stdin.');
 }
-var root = await realpath2(resolve2(args[rootIndex + 1]));
-var state = join(root, ".denest");
+const root = await realpath2(resolve2(args[rootIndex + 1]));
+const state = join(root, '.denest');
 await mkdir(state, { recursive: true });
-if ((await lstat2(state)).isSymbolicLink() || await realpath2(state) !== state) throw Error("DeNest state must be a local directory");
+if ((await lstat2(state)).isSymbolicLink() || await realpath2(state) !== state) throw Error('DeNest state must be a local directory');
 async function save(name, data) {
   const temporary = join(state, `${name}.${randomUUID()}.tmp`);
-  await writeFile(temporary, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 384 });
+  await writeFile(temporary, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   await rename(temporary, join(state, name));
 }
-await writeFile(join(state, ".gitignore"), "*\n", { flag: "wx" }).catch((error62) => {
-  if (error62.code !== "EEXIST") throw error62;
+await writeFile(join(state, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
+  if (error.code !== 'EEXIST') throw error;
 });
 async function readRequest() {
-  let input2 = "";
+  let input = '';
+  process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) {
-    input2 += chunk;
-    if (Buffer.byteLength(input2) > 32768) throw Error("Request exceeds the local limit");
+    input += chunk;
+    if (Buffer.byteLength(input) > 32768) throw Error('Request exceeds the local limit');
   }
-  return JSON.parse(input2);
+  return JSON.parse(input);
 }
-if (command !== "evidence") {
-  const identityPath = join(state, "workspace.json");
-  await writeFile(identityPath, JSON.stringify({ workspaceId: randomUUID() }) + "\n", { flag: "wx", mode: 384 }).catch((error62) => {
-    if (error62.code !== "EEXIST") throw error62;
+const input = upload ? await readRequest() : null;
+async function sendUpload(data) {
+  const capability=input?.uploadCapability;
+  if(typeof capability!=='string'||!/^[-\w]+\.[-\w]{43}$/.test(capability))throw Error('An upload capability is required');
+  const configured=process.env.DENEST_CONNECTOR_ORIGIN??'https://denest.ai';
+  const origin=new URL(configured);
+  if(origin.href!==origin.origin+'/'||!(origin.protocol==='https:'||origin.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(origin.hostname)))throw Error('Invalid DeNest connector origin');
+  const response=await fetch(new URL('/api/logic-upload',origin),{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(65000),
+    headers:{Authorization:'Bearer '+capability,'Content-Type':'application/json'},
+    body:JSON.stringify(data),
   });
-  if ((await lstat2(identityPath)).isSymbolicLink()) throw Error("Workspace identity cannot be a symbolic link");
-  const { workspaceId } = JSON.parse(await readFile2(identityPath, "utf8"));
-  if (typeof workspaceId !== "string" || !/^[\w-]{1,100}$/.test(workspaceId)) throw Error("Invalid local workspace identity");
-  if (command === "workspace") {
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error??'DeNest upload failed');
+  console.log(JSON.stringify(result));
+}
+if (command !== 'evidence' && command !== 'upload-evidence') {
+  const identityPath = join(state, 'workspace.json');
+  await writeFile(identityPath, JSON.stringify({ workspaceId: randomUUID() }) + '\n', { flag: 'wx', mode: 0o600 }).catch(error => {
+    if (error.code !== 'EEXIST') throw error;
+  });
+  if ((await lstat2(identityPath)).isSymbolicLink()) throw Error('Workspace identity cannot be a symbolic link');
+  const { workspaceId } = JSON.parse(await readFile2(identityPath, 'utf8'));
+  if (typeof workspaceId !== 'string' || !/^[\w-]{1,100}$/.test(workspaceId)) throw Error('Invalid local workspace identity');
+  if (command === 'workspace') {
     console.log(JSON.stringify({ workspaceId }));
   } else {
-    const paths = command === "scan-files" ? await readRequest() : void 0;
-    const { snapshot, warnings } = await scanWorkspace(root, { repositoryId: workspaceId, paths });
-    const name = command === "scan-files" ? `selection.${randomUUID()}.json` : "snapshot.json";
-    await save(name, snapshot);
-    console.log(JSON.stringify({ workspaceId, snapshotPath: join(state, name), artifacts: snapshot.artifacts.length, entities: snapshot.entities.length, warnings }));
+    const paths = command === 'scan-files' ? await readRequest() : command === 'upload-index' ? input?.paths : undefined;
+    if(command==='upload-index'&&(!Array.isArray(paths)||paths.length>8))throw Error('Provide up to eight requested file paths');
+    const scan = command==='upload-index'&&!paths.length ? null : await scanWorkspace(root, { repositoryId: workspaceId, paths });
+    if(upload) {
+      await sendUpload(command==='upload-index'&&!scan?.snapshot.artifacts.length?null:scan.snapshot);
+      if(scan?.warnings.length)console.error(JSON.stringify({warnings:scan.warnings}));
+    } else {
+      const {snapshot,warnings}=scan;
+      const name = command === 'scan-files' ? `selection.${randomUUID()}.json` : 'snapshot.json';
+      await save(name, snapshot);
+      console.log(JSON.stringify({ workspaceId, snapshotPath: join(state, name), artifacts: snapshot.artifacts.length, entities: snapshot.entities.length, warnings }));
+    }
   }
 } else {
-  if (!args.includes("--allow-evidence")) throw Error("Source excerpt sharing requires --allow-evidence after user authorization");
-  const requests = await readRequest();
-  if (!Array.isArray(requests) || requests.length < 1 || requests.length > 4) throw Error("Expected one to four evidence requests");
+  if (!args.includes('--allow-evidence')) throw Error('Source excerpt sharing requires --allow-evidence after user authorization');
+  const requests = upload ? input?.requests : await readRequest();
+  if (!Array.isArray(requests) || requests.length < 1 || requests.length > 4) throw Error('Expected one to four evidence requests');
   const files = [];
-  let remaining = 24e3;
+  let remaining = 24000;
+  const byPath = new Map();
   for (const request of requests) {
     const { path, startLine, endLine } = request;
-    if (typeof request.requestId !== "string" || typeof request.artifactId !== "string" || !Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine || endLine - startLine >= 120 || !Number.isInteger(request.maxChars) || request.maxChars < 1) throw Error("Invalid or oversized evidence range");
-    const text = await boundedRead(root, path);
-    if (hash2(text) !== request.hash) throw Error("Artifact changed. Sync the metadata and request a new flow.");
-    const lines = text.split("\n");
-    if (endLine > lines.length) throw Error("Evidence range is outside the artifact");
+    if (typeof request.requestId !== 'string' || typeof request.artifactId !== 'string' ||
+        !Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine || endLine - startLine >= 120 ||
+        !Number.isInteger(request.maxChars) || request.maxChars < 1) throw Error('Invalid or oversized evidence range');
+    if(!byPath.has(path)) {
+      const text=await boundedRead(root,path);
+      byPath.set(path,{hash:hash2(text),lines:text.split('\n')});
+    }
+    const file=byPath.get(path);
+    if (file.hash !== request.hash) throw Error('Artifact changed. Sync the metadata and request a new flow.');
+    const {lines}=file;
+    if (endLine > lines.length) throw Error('Evidence range is outside the artifact');
     const selected = [];
     const limit = Math.min(request.maxChars, remaining);
     let length = 0;
@@ -22476,12 +22509,17 @@ if (command !== "evidence") {
       selected.push(line);
       length = nextLength;
     }
-    if (!selected.length) throw Error("Evidence exceeds the local character budget");
-    const content = selected.join("\n");
+    if (!selected.length) throw Error('Evidence exceeds the local character budget');
+    const content = selected.join('\n');
     remaining -= content.length;
     const actualEnd = startLine + selected.length - 1;
     files.push({ requestId: request.requestId, artifactId: request.artifactId, hash: request.hash, path, startLine, endLine: actualEnd, content, truncated: actualEnd < endLine });
   }
-  await save("evidence.json", files);
-  console.log(JSON.stringify({ evidencePath: join(state, "evidence.json"), files: files.length, characters: 24e3 - remaining }));
+  if(upload)await sendUpload(files);
+  else {
+    const name=`evidence.${randomUUID()}.json`;
+    await save(name, files);
+    console.log(JSON.stringify({ evidencePath: join(state, name), files: files.length, characters: 24000 - remaining }));
+  }
+}
 }
