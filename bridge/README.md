@@ -21,7 +21,13 @@ Claude Code and Codex can map a workspace with the same command after login.
 node bridge/cli.mjs map --profile my-project --workspace "C:/Projects/my-project" --intent "Trace how requests reach storage"
 ```
 
-The command returns the canvas URL, elapsed time, source bytes uploaded, and unresolved gaps. Use `--allow-evidence` only after the user authorizes excerpts. A linked Claude or Codex profile can make one additional lookup using indexed locations and reports its token usage separately. If the budget runs out, review the gaps before starting a scoped follow-up.
+The command returns the canvas URL, elapsed time, source bytes uploaded, and unresolved gaps. Use `--allow-evidence` only after the user authorizes excerpts. A linked Claude or Codex profile can make one additional lookup using indexed locations and reports its token usage separately. If the map stops incomplete, the result includes continueFrom. After the user reviews the gaps and agrees to share more excerpts, continue with one more evidence budget:
+
+```sh
+node bridge/cli.mjs map --profile my-project --workspace "C:/Projects/my-project" --continue <continueFrom> --allow-evidence
+```
+
+A continued map reuses the connections already verified, so earlier excerpts are not sent again. A partial map is saved on the canvas as a proposal to review.
 
 Choose the exact existing CLI session ID, project ID and workspace folder. Ask the agent to show its session ID or use its own session history; do not guess the latest session. Obtain the project ID from the DeNest canvas URL. Example:
 

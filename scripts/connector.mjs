@@ -21953,9 +21953,9 @@ var syncSchema = external_exports.object({ projectId: external_exports.string(),
 var localPathsSchema = external_exports.array(external_exports.string().max(600).refine((path) => safeRelativePath(path))).max(8);
 var mapEvidenceBytes = 6144;
 var mapEvidenceRanges = 4;
-var flowSchema = external_exports.object({ projectId: external_exports.string(), pipelineId: external_exports.string().default("main"), intent: external_exports.string().min(1).max(4e3), requestKey: external_exports.string().min(1).max(160), expectedVersion: external_exports.string().optional(), seedIds: external_exports.array(key).max(20).default([]), allowEvidence: external_exports.boolean().default(false), onDemandIndex: external_exports.boolean().optional(), refreshPaths: localPathsSchema.optional(), view: external_exports.enum(["structure", "flow"]).default("structure"), preview: external_exports.boolean().optional() }).strict();
+var flowSchema = external_exports.object({ projectId: external_exports.string(), pipelineId: external_exports.string().default("main"), intent: external_exports.string().min(1).max(4e3).optional(), continueJobId: external_exports.string().min(1).max(160).optional(), requestKey: external_exports.string().min(1).max(160), expectedVersion: external_exports.string().optional(), seedIds: external_exports.array(key).max(20).default([]), allowEvidence: external_exports.boolean().default(false), onDemandIndex: external_exports.boolean().optional(), refreshPaths: localPathsSchema.optional(), view: external_exports.enum(["structure", "flow"]).default("structure"), preview: external_exports.boolean().optional() }).strict();
 var indexSupplySchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), requestId: key, snapshot: snapshotSchema.nullable() }).strict();
-var evidenceSchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), files: external_exports.array(external_exports.object({ requestId: key, artifactId: key, hash: external_exports.string().regex(/^[a-f0-9]{64}$/), path: external_exports.string().max(600), startLine: external_exports.number().int().positive(), endLine: external_exports.number().int().positive(), content: external_exports.string(), truncated: external_exports.boolean().optional() }).strict()).max(8) }).strict();
+var evidenceSchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), files: external_exports.array(external_exports.object({ requestId: key, artifactId: key, hash: external_exports.string().regex(/^[a-f0-9]{64}$/), path: external_exports.string().max(600), startLine: external_exports.number().int().positive(), endLine: external_exports.number().int().positive(), content: external_exports.string(), truncated: external_exports.boolean().optional() }).strict()).max(8), skipped: external_exports.array(key).max(8).optional() }).strict();
 var hash2 = (value) => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 var stableId = (...parts) => hash2(parts).slice(0, 32);
 var safeRelativePath = (path) => typeof path === "string" && path.length > 0 && !/[\\\0:]/.test(path) && !path.startsWith("/") && path.split("/").every((part) => part && part !== "." && part !== "..");
@@ -22673,6 +22673,7 @@ async function runMapFlow({
   intent,
   allowEvidence = false,
   lookupGaps,
+  continueJobId,
   requestKey = randomUUID(),
   timeoutMs = 3e5,
   pollMs = 500
@@ -22688,7 +22689,8 @@ async function runMapFlow({
   let job = await call("start_logic_flow", {
     projectId,
     pipelineId,
-    intent,
+    ...intent ? { intent } : {},
+    ...continueJobId ? { continueJobId } : {},
     requestKey,
     view: "flow",
     onDemandIndex: true,
@@ -22711,10 +22713,14 @@ async function runMapFlow({
     ...extra
   });
   while (performance.now() - started < timeoutMs) {
-    if (job.status === "succeeded" || job.status === "failed") return result({
-      error: job.error,
-      requiresContinuation: job.result?.analysis?.status === "evidence_budget_exhausted"
-    });
+    if (job.status === "succeeded" || job.status === "failed") {
+      const incomplete = ["evidence_budget_exhausted", "coverage_incomplete"].includes(job.result?.analysis?.status);
+      return result({
+        error: job.error,
+        requiresContinuation: job.result?.analysis?.status === "evidence_budget_exhausted",
+        ...incomplete && allowEvidence ? { continueFrom: job.id } : {}
+      });
+    }
     if (job.status === "needs_index") {
       const { paths, maxFiles, requestId, query } = job.result;
       const selected = paths.length ? paths : relevantPaths((await scanWorkspace(root, { repositoryId: workspaceId })).snapshot, query ?? intent, maxFiles);
@@ -22766,8 +22772,8 @@ async function runMapFlow({
       }
       const files = await readEvidenceBatch(root, batch, mapEvidenceBytes - sourceBytes);
       const supplied = new Set(files.map((file2) => file2.requestId));
-      if (requests.some((request) => !supplied.has(request.requestId))) return result({ requiresContinuation: true });
-      job = await call("supply_logic_evidence", { projectId, jobId: job.id, files });
+      const skipped = requests.filter((request) => !supplied.has(request.requestId)).map((request) => request.requestId);
+      job = await call("supply_logic_evidence", { projectId, jobId: job.id, files, ...skipped.length ? { skipped } : {} });
       sourceBytes += files.reduce((bytes, file2) => bytes + Buffer.byteLength(file2.content), 0);
       rounds++;
       continue;

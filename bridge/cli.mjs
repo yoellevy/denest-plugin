@@ -11,10 +11,10 @@ import {deliver,recover} from './worker.mjs';
 import {runMapFlow,workspaceIdentity} from '../scripts/connector.mjs';
 import {locateWithAgent} from './map-lookup.mjs';
 
-const {values,positionals}=parseArgs({allowPositionals:true,options:{profile:{type:'string',default:'default'},agent:{type:'string'},session:{type:'string'},workspace:{type:'string'},project:{type:'string'},pipeline:{type:'string',default:'main'},executable:{type:'string'},request:{type:'string'},once:{type:'boolean',default:false},intent:{type:'string'},'allow-evidence':{type:'boolean',default:false}}});
+const {values,positionals}=parseArgs({allowPositionals:true,options:{profile:{type:'string',default:'default'},agent:{type:'string'},session:{type:'string'},workspace:{type:'string'},project:{type:'string'},pipeline:{type:'string',default:'main'},executable:{type:'string'},request:{type:'string'},once:{type:'boolean',default:false},intent:{type:'string'},continue:{type:'string'},'allow-evidence':{type:'boolean',default:false}}});
 async function main(){
  const action=positionals[0];
- if(!['login','link','start','status','retry','map'].includes(action)){console.log('DeNest bridge: login | map --workspace PATH --intent TEXT [--allow-evidence] | link --agent NAME --session ID --workspace PATH --project ID [--pipeline main] [--executable PATH] | start [--once] | status | retry --request ID. Optional: --profile NAME');return;}
+ if(!['login','link','start','status','retry','map'].includes(action)){console.log('DeNest bridge: login | map --workspace PATH (--intent TEXT | --continue JOB_ID) [--allow-evidence] | link --agent NAME --session ID --workspace PATH --project ID [--pipeline main] [--executable PATH] | start [--once] | status | retry --request ID. Optional: --profile NAME');return;}
  if(!/^[A-Za-z0-9_-]{1,60}$/.test(values.profile))throw Error('Invalid profile name');
  const root=join(homedir(),'.denest','bridge'),directory=join(root,values.profile);await mkdir(directory,{recursive:true,mode:0o700});
  if(action==='status'){
@@ -36,14 +36,16 @@ async function main(){
   if(action==='login'){connection=await connect(profile,{login:true});console.log('DeNest connection verified.');return;}
   if(action==='map'){
    const intent=values.intent?.trim();
-   if(!intent||intent.length>4000)throw Error('A map requires an intent of up to 4000 characters');
+   const continueJobId=values.continue?.trim();
+   if(continueJobId&&!values['allow-evidence'])throw Error('Continuing a map requires --allow-evidence');
+   if(!continueJobId&&(!intent||intent.length>4000))throw Error('A map requires an intent of up to 4000 characters');
    const workspace=await realpath(resolve(values.workspace??process.cwd()));
    connection=await connect(profile);
    const linked=data.config;
    const lookupGaps=linked?.workspace===workspace&&['codex','claude'].includes(linked.agent)
     ? input=>locateWithAgent({...input,agent:linked.agent,executable:linked.executable}) : undefined;
    const result=await runMapFlow({call:connection.call,root:workspace,workspaceId:await workspaceIdentity(workspace),
-    projectId:values.project,pipelineId:values.pipeline,origin:'https://denest.ai',intent,allowEvidence:values['allow-evidence'],lookupGaps});
+    projectId:values.project,pipelineId:values.pipeline,origin:'https://denest.ai',intent,continueJobId,allowEvidence:values['allow-evidence'],lookupGaps});
    console.log(JSON.stringify(result,null,2));
    if(result.status==='failed')process.exitCode=1;
    return;
