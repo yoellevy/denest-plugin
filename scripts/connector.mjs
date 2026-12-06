@@ -22448,6 +22448,28 @@ var GDScriptAdapter = class extends StructureAdapter {
           });
         }
       }
+      const returned = /^\s*return\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(/.exec(line);
+      if (returned) {
+        const id = stableId(owner.id, "return", startLine);
+        entities.push({
+          id,
+          kind: "operation",
+          name: ("return " + returned[1]).slice(0, 240),
+          artifactId,
+          parentId: owner.id,
+          range: { startLine, endLine: startLine },
+          tags: [],
+          provenance: provenance2(this.id)
+        });
+        relations.push({
+          id: stableId(owner.id, "return", startLine, "relation"),
+          kind: "return",
+          from: owner.id,
+          to: id,
+          range: { startLine, endLine: startLine },
+          provenance: provenance2(this.id)
+        });
+      }
       for (const [, targetName] of line.matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(/g)) {
         if (/^(if|elif|while|for|match|return|assert|not|and|or)$/.test(targetName)) continue;
         relations.push({
