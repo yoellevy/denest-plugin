@@ -2924,8 +2924,8 @@ var Cached = class {
 function cached(getter) {
   return new Cached(getter);
 }
-function nullish(input2) {
-  return input2 === null || input2 === void 0;
+function nullish(input3) {
+  return input3 === null || input3 === void 0;
 }
 function cleanRegex(source) {
   const start = source.startsWith("^") ? 1 : 0;
@@ -3062,8 +3062,8 @@ function randomString(length = 10) {
 function esc(str) {
   return JSON.stringify(str);
 }
-function slugify(input2) {
-  return input2.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
+function slugify(input3) {
+  return input3.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
 }
 var captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {
 };
@@ -3431,12 +3431,12 @@ function finalizeIssue(iss, ctx, config2) {
   }
   return full;
 }
-function getSizableOrigin(input2) {
-  if (input2 instanceof Set)
+function getSizableOrigin(input3) {
+  if (input3 instanceof Set)
     return "set";
-  if (input2 instanceof Map)
+  if (input3 instanceof Map)
     return "map";
-  if (input2 instanceof File)
+  if (input3 instanceof File)
     return "file";
   return "unknown";
 }
@@ -3454,10 +3454,10 @@ function codePointLength(str) {
   }
   return count;
 }
-function getLengthableOrigin(input2) {
-  if (Array.isArray(input2))
+function getLengthableOrigin(input3) {
+  if (Array.isArray(input3))
     return "array";
-  if (typeof input2 === "string")
+  if (typeof input3 === "string")
     return "string";
   return "unknown";
 }
@@ -3483,12 +3483,12 @@ function parsedType(data) {
   return t;
 }
 function issue(...args2) {
-  const [iss, input2, inst] = args2;
+  const [iss, input3, inst] = args2;
   if (typeof iss === "string") {
     return {
       message: iss,
       code: "custom",
-      input: input2,
+      input: input3,
       inst
     };
   }
@@ -4384,23 +4384,23 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
   const origin = isInt ? "int" : "number";
   const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
+    const input3 = payload.value;
     if (isInt) {
-      if (!Number.isInteger(input2)) {
+      if (!Number.isInteger(input3)) {
         payload.issues.push({
           expected: origin,
           format: def.format,
           code: "invalid_type",
           continue: false,
-          input: input2,
+          input: input3,
           inst
         });
         return;
       }
-      if (!Number.isSafeInteger(input2)) {
-        if (input2 > 0) {
+      if (!Number.isSafeInteger(input3)) {
+        if (input3 > 0) {
           payload.issues.push({
-            input: input2,
+            input: input3,
             code: "too_big",
             maximum: Number.MAX_SAFE_INTEGER,
             note: "Integers must be within the safe integer range.",
@@ -4411,7 +4411,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
           });
         } else {
           payload.issues.push({
-            input: input2,
+            input: input3,
             code: "too_small",
             minimum: Number.MIN_SAFE_INTEGER,
             note: "Integers must be within the safe integer range.",
@@ -4424,10 +4424,10 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
         return;
       }
     }
-    if (input2 < minimum) {
+    if (input3 < minimum) {
       payload.issues.push({
         origin: "number",
-        input: input2,
+        input: input3,
         code: "too_small",
         minimum,
         inclusive: true,
@@ -4435,10 +4435,10 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
         continue: !def.abort
       });
     }
-    if (input2 > maximum) {
+    if (input3 > maximum) {
       payload.issues.push({
         origin: "number",
-        input: input2,
+        input: input3,
         code: "too_big",
         maximum,
         inclusive: true,
@@ -4452,11 +4452,11 @@ var $ZodCheckBigIntFormat = /* @__PURE__ */ $constructor("$ZodCheckBigIntFormat"
   $ZodCheck.init(inst, def);
   const [minimum, maximum] = BIGINT_FORMAT_RANGES[def.format];
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    if (input2 < minimum) {
+    const input3 = payload.value;
+    if (input3 < minimum) {
       payload.issues.push({
         origin: "bigint",
-        input: input2,
+        input: input3,
         code: "too_small",
         minimum,
         inclusive: true,
@@ -4464,10 +4464,10 @@ var $ZodCheckBigIntFormat = /* @__PURE__ */ $constructor("$ZodCheckBigIntFormat"
         continue: !def.abort
       });
     }
-    if (input2 > maximum) {
+    if (input3 > maximum) {
       payload.issues.push({
         origin: "bigint",
-        input: input2,
+        input: input3,
         code: "too_big",
         maximum,
         inclusive: true,
@@ -4482,16 +4482,16 @@ var $ZodCheckMaxSize = /* @__PURE__ */ $constructor("$ZodCheckMaxSize", (inst, d
   $ZodCheck.init(inst, def);
   (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasSize);
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    const size = input2.size;
+    const input3 = payload.value;
+    const size = input3.size;
     if (size <= def.maximum)
       return;
     payload.issues.push({
-      origin: getSizableOrigin(input2),
+      origin: getSizableOrigin(input3),
       code: "too_big",
       maximum: def.maximum,
       inclusive: true,
-      input: input2,
+      input: input3,
       inst,
       continue: !def.abort
     });
@@ -4502,16 +4502,16 @@ var $ZodCheckMinSize = /* @__PURE__ */ $constructor("$ZodCheckMinSize", (inst, d
   $ZodCheck.init(inst, def);
   (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasSize);
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    const size = input2.size;
+    const input3 = payload.value;
+    const size = input3.size;
     if (size >= def.minimum)
       return;
     payload.issues.push({
-      origin: getSizableOrigin(input2),
+      origin: getSizableOrigin(input3),
       code: "too_small",
       minimum: def.minimum,
       inclusive: true,
-      input: input2,
+      input: input3,
       inst,
       continue: !def.abort
     });
@@ -4522,13 +4522,13 @@ var $ZodCheckSizeEquals = /* @__PURE__ */ $constructor("$ZodCheckSizeEquals", (i
   $ZodCheck.init(inst, def);
   (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasSize);
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    const size = input2.size;
+    const input3 = payload.value;
+    const size = input3.size;
     if (size === def.size)
       return;
     const tooBig = size > def.size;
     payload.issues.push({
-      origin: getSizableOrigin(input2),
+      origin: getSizableOrigin(input3),
       ...tooBig ? { code: "too_big", maximum: def.size } : { code: "too_small", minimum: def.size },
       inclusive: true,
       exact: true,
@@ -4543,18 +4543,18 @@ var $ZodCheckMaxLength = /* @__PURE__ */ $constructor("$ZodCheckMaxLength", (ins
   $ZodCheck.init(inst, def);
   (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasLength);
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    const units = input2.length;
-    const length = typeof input2 === "string" && units > def.maximum ? codePointLength(input2) : units;
+    const input3 = payload.value;
+    const units = input3.length;
+    const length = typeof input3 === "string" && units > def.maximum ? codePointLength(input3) : units;
     if (length <= def.maximum)
       return;
-    const origin = getLengthableOrigin(input2);
+    const origin = getLengthableOrigin(input3);
     payload.issues.push({
       origin,
       code: "too_big",
       maximum: def.maximum,
       inclusive: true,
-      input: input2,
+      input: input3,
       inst,
       continue: !def.abort
     });
@@ -4565,18 +4565,18 @@ var $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (ins
   $ZodCheck.init(inst, def);
   (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasLength);
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    const units = input2.length;
-    const length = typeof input2 === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input2) : units;
+    const input3 = payload.value;
+    const units = input3.length;
+    const length = typeof input3 === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input3) : units;
     if (length >= def.minimum)
       return;
-    const origin = getLengthableOrigin(input2);
+    const origin = getLengthableOrigin(input3);
     payload.issues.push({
       origin,
       code: "too_small",
       minimum: def.minimum,
       inclusive: true,
-      input: input2,
+      input: input3,
       inst,
       continue: !def.abort
     });
@@ -4587,12 +4587,12 @@ var $ZodCheckLengthEquals = /* @__PURE__ */ $constructor("$ZodCheckLengthEquals"
   $ZodCheck.init(inst, def);
   (_a3 = inst._zod.def).when ?? (_a3.when = _whenHasLength);
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    const units = input2.length;
-    const length = typeof input2 === "string" && units >= def.length && units <= def.length * 2 ? codePointLength(input2) : units;
+    const input3 = payload.value;
+    const units = input3.length;
+    const length = typeof input3 === "string" && units >= def.length && units <= def.length * 2 ? codePointLength(input3) : units;
     if (length === def.length)
       return;
-    const origin = getLengthableOrigin(input2);
+    const origin = getLengthableOrigin(input3);
     const tooBig = length > def.length;
     payload.issues.push({
       origin,
@@ -4738,10 +4738,10 @@ var $ZodCheckProperties = /* @__PURE__ */ $constructor("$ZodCheckProperties", (i
       return void 0;
     }
     entries ?? (entries = Reflect.ownKeys(def.shape).map((key3) => [key3, def.shape[key3]]));
-    const input2 = payload.value;
+    const input3 = payload.value;
     let proms;
     for (const [key3, schema] of entries) {
-      const result = schema._zod.run({ value: input2[key3], issues: [] }, {});
+      const result = schema._zod.run({ value: input3[key3], issues: [] }, {});
       if (result instanceof Promise) {
         proms ?? (proms = []);
         proms.push(result.then((result2) => handleCheckPropertyResult(result2, payload, key3)));
@@ -5009,11 +5009,11 @@ var $ZodEmail = /* @__PURE__ */ $constructor("$ZodEmail", (inst, def) => {
 });
 var URL_BAD_FORMAT = 1;
 var URL_UNPARSEABLE = 2;
-function canParseURL(input2) {
+function canParseURL(input3) {
   try {
     if (typeof URL !== "undefined" && typeof URL.canParse === "function")
-      return URL.canParse(input2);
-    new URL(input2);
+      return URL.canParse(input3);
+    new URL(input3);
     return true;
   } catch {
     return false;
@@ -5295,10 +5295,10 @@ function isLuhnAlgo(digits) {
   }
   return sum % 10 === 0;
 }
-function isValidCreditCard(input2) {
-  if (!creditCard.test(input2))
+function isValidCreditCard(input3) {
+  if (!creditCard.test(input3))
     return false;
-  return isLuhnAlgo(input2.replace(CC_SANITIZE, ""));
+  return isLuhnAlgo(input3.replace(CC_SANITIZE, ""));
 }
 var $ZodCreditCard = /* @__PURE__ */ $constructor("$ZodCreditCard", (inst, def) => {
   def.pattern ?? (def.pattern = creditCard);
@@ -5328,10 +5328,10 @@ function isIso7064Mod97(iban3) {
   }
   return remainder === 1;
 }
-function isValidIBAN(input2) {
-  if (!iban.test(input2))
+function isValidIBAN(input3) {
+  if (!iban.test(input3))
     return false;
-  return isIso7064Mod97(input2);
+  return isIso7064Mod97(input3);
 }
 var $ZodIBAN = /* @__PURE__ */ $constructor("$ZodIBAN", (inst, def) => {
   def.pattern ?? (def.pattern = iban);
@@ -5405,15 +5405,15 @@ var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
         payload.value = Number(payload.value);
       } catch (_) {
       }
-    const input2 = payload.value;
-    if (typeof input2 === "number" && !Number.isNaN(input2) && Number.isFinite(input2)) {
+    const input3 = payload.value;
+    if (typeof input3 === "number" && !Number.isNaN(input3) && Number.isFinite(input3)) {
       return payload;
     }
-    const received = typeof input2 === "number" ? Number.isNaN(input2) ? "NaN" : !Number.isFinite(input2) ? String(input2) : void 0 : void 0;
+    const received = typeof input3 === "number" ? Number.isNaN(input3) ? "NaN" : !Number.isFinite(input3) ? String(input3) : void 0 : void 0;
     payload.issues.push({
       expected: "number",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       inst,
       ...received ? { received } : {}
     });
@@ -5433,13 +5433,13 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
         payload.value = Boolean(payload.value);
       } catch (_) {
       }
-    const input2 = payload.value;
-    if (typeof input2 === "boolean")
+    const input3 = payload.value;
+    if (typeof input3 === "boolean")
       return payload;
     payload.issues.push({
       expected: "boolean",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -5472,13 +5472,13 @@ var $ZodBigIntFormat = /* @__PURE__ */ $constructor("$ZodBigIntFormat", (inst, d
 var $ZodSymbol = /* @__PURE__ */ $constructor("$ZodSymbol", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload, _ctx) => {
-    const input2 = payload.value;
-    if (typeof input2 === "symbol")
+    const input3 = payload.value;
+    if (typeof input3 === "symbol")
       return payload;
     payload.issues.push({
       expected: "symbol",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -5489,13 +5489,13 @@ var $ZodUndefined = /* @__PURE__ */ $constructor("$ZodUndefined", (inst, def) =>
   inst._zod.pattern = _undefined;
   inst._zod.values = /* @__PURE__ */ new Set([void 0]);
   inst._zod.parse = (payload, _ctx) => {
-    const input2 = payload.value;
-    if (typeof input2 === "undefined")
+    const input3 = payload.value;
+    if (typeof input3 === "undefined")
       return payload;
     payload.issues.push({
       expected: "undefined",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -5506,13 +5506,13 @@ var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
   inst._zod.pattern = _null;
   inst._zod.values = /* @__PURE__ */ new Set([null]);
   inst._zod.parse = (payload, _ctx) => {
-    const input2 = payload.value;
-    if (input2 === null)
+    const input3 = payload.value;
+    if (input3 === null)
       return payload;
     payload.issues.push({
       expected: "null",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -5541,13 +5541,13 @@ var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
 var $ZodVoid = /* @__PURE__ */ $constructor("$ZodVoid", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload, _ctx) => {
-    const input2 = payload.value;
-    if (typeof input2 === "undefined")
+    const input3 = payload.value;
+    if (typeof input3 === "undefined")
       return payload;
     payload.issues.push({
       expected: "void",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -5562,15 +5562,15 @@ var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
       } catch (_err) {
       }
     }
-    const input2 = payload.value;
-    const isDate = input2 instanceof Date;
-    const isValidDate = isDate && !Number.isNaN(input2.getTime());
+    const input3 = payload.value;
+    const isDate = input3 instanceof Date;
+    const isValidDate = isDate && !Number.isNaN(input3.getTime());
     if (isValidDate)
       return payload;
     payload.issues.push({
       expected: "date",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       ...isDate ? { received: "Invalid Date" } : {},
       inst
     });
@@ -5599,9 +5599,9 @@ function capSize(inst, size) {
     return parse3(payload, ctx);
   };
 }
-var arraySize = (input2) => Array.isArray(input2) ? input2.length : -1;
-var mapSize = (input2) => input2 instanceof Map ? input2.size : -1;
-var setSize = (input2) => input2 instanceof Set ? input2.size : -1;
+var arraySize = (input3) => Array.isArray(input3) ? input3.length : -1;
+var mapSize = (input3) => input3 instanceof Map ? input3.size : -1;
+var setSize = (input3) => input3 instanceof Set ? input3.size : -1;
 function handleArrayResult(result, final, index) {
   if (result.issues.length) {
     final.issues.push(...prefixIssues(index, result.issues));
@@ -5613,21 +5613,21 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   const memo2 = globalConfig.memoizer;
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
-    const input2 = payload.value;
-    if (!Array.isArray(input2)) {
+    const input3 = payload.value;
+    if (!Array.isArray(input3)) {
       payload.issues.push({
         expected: "array",
         code: "invalid_type",
-        input: input2,
+        input: input3,
         inst
       });
       return payload;
     }
-    payload.value = memo2 ? memo2.alloc(inst, payload, Array(input2.length), ctx) : Array(input2.length);
+    payload.value = memo2 ? memo2.alloc(inst, payload, Array(input3.length), ctx) : Array(input3.length);
     const proms = [];
     const abortEarly = ctx?.abortEarly;
-    for (let i = 0; i < input2.length; i++) {
-      const item = input2[i];
+    for (let i = 0; i < input3.length; i++) {
+      const item = input3[i];
       const result = def.element._zod.run({
         value: item,
         issues: []
@@ -5647,8 +5647,8 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   };
   capSize(inst, arraySize);
 });
-function handlePropertyResult(result, final, key3, input2, optin, optout) {
-  const isPresent = key3 in input2;
+function handlePropertyResult(result, final, key3, input3, optin, optout) {
+  const isPresent = key3 in input3;
   const isOptionalOut = optout === "optional";
   if (!isPresent && isOptionalOut && optin === "optional") {
     return;
@@ -5700,7 +5700,7 @@ function normalizeDef(def) {
     optionalKeys: new Set(okeys)
   };
 }
-function handleCatchall(proms, input2, payload, ctx, def, inst, abortEarly) {
+function handleCatchall(proms, input3, payload, ctx, def, inst, abortEarly) {
   const unrecognized = [];
   const keySet = def.keySet;
   const _catchall = def.catchall._zod;
@@ -5708,7 +5708,7 @@ function handleCatchall(proms, input2, payload, ctx, def, inst, abortEarly) {
   const optin = _catchall.optin;
   const optout = _catchall.optout;
   let seen = 0;
-  for (const key3 in input2) {
+  for (const key3 in input3) {
     if (abortEarly && payload.issues.length !== seen) {
       if (aborted(payload, seen))
         break;
@@ -5725,18 +5725,18 @@ function handleCatchall(proms, input2, payload, ctx, def, inst, abortEarly) {
       unrecognized.push(key3);
       continue;
     }
-    const r = _catchall.run({ value: input2[key3], issues: [] }, ctx);
+    const r = _catchall.run({ value: input3[key3], issues: [] }, ctx);
     if (r instanceof Promise) {
-      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key3, input2, optin, optout)));
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key3, input3, optin, optout)));
     } else {
-      handlePropertyResult(r, payload, key3, input2, optin, optout);
+      handlePropertyResult(r, payload, key3, input3, optin, optout);
     }
   }
   if (unrecognized.length) {
     payload.issues.push({
       code: "unrecognized_keys",
       keys: unrecognized,
-      input: input2,
+      input: input3,
       inst,
       // Describes the shape of the input, not the validity of the parsed value, so it never aborts. The parse still fails; the schema's own checks just get to run first, and an enclosing intersection can reconcile the key against a sibling operand.
       continue: true
@@ -5787,12 +5787,12 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
-    const input2 = payload.value;
-    if (!isObject2(input2)) {
+    const input3 = payload.value;
+    if (!isObject2(input3)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
-        input: input2,
+        input: input3,
         inst
       });
       return payload;
@@ -5813,17 +5813,17 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
       const el = shape[key3];
       const optin = el._zod.optin;
       const optout = el._zod.optout;
-      const r = el._zod.run({ value: input2[key3], issues: [] }, ctx);
+      const r = el._zod.run({ value: input3[key3], issues: [] }, ctx);
       if (r instanceof Promise) {
-        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key3, input2, optin, optout)));
+        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key3, input3, optin, optout)));
       } else {
-        handlePropertyResult(r, payload, key3, input2, optin, optout);
+        handlePropertyResult(r, payload, key3, input3, optin, optout);
       }
     }
     if (!catchall) {
       return proms.length ? Promise.all(proms).then(() => payload) : payload;
     }
-    return handleCatchall(proms, input2, payload, ctx, _normalized.value, inst, abortEarly === true);
+    return handleCatchall(proms, input3, payload, ctx, _normalized.value, inst, abortEarly === true);
   };
 });
 var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) => {
@@ -5932,12 +5932,12 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   let value;
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
-    const input2 = payload.value;
-    if (!isObject2(input2)) {
+    const input3 = payload.value;
+    if (!isObject2(input3)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
-        input: input2,
+        input: input3,
         inst
       });
       return payload;
@@ -5948,7 +5948,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
       payload = fastpass(payload, ctx);
       if (!catchall)
         return payload;
-      return handleCatchall([], input2, payload, ctx, value, inst, ctx?.abortEarly === true);
+      return handleCatchall([], input3, payload, ctx, value, inst, ctx?.abortEarly === true);
     }
     return superParse(payload, ctx);
   };
@@ -6140,17 +6140,17 @@ var $ZodDiscriminatedUnion = /* @__PURE__ */ $constructor("$ZodDiscriminatedUnio
   });
   const disc = cached(() => discriminatorMap(def));
   inst._zod.parse = (payload, ctx) => {
-    const input2 = payload.value;
-    if (!isObject(input2)) {
+    const input3 = payload.value;
+    if (!isObject(input3)) {
       payload.issues.push({
         code: "invalid_type",
         expected: "object",
-        input: input2,
+        input: input3,
         inst
       });
       return payload;
     }
-    const value = input2?.[def.discriminator];
+    const value = input3?.[def.discriminator];
     const opt = disc.value.get(value);
     if (opt && (value !== void 0 || ctx.direction !== "backward")) {
       return opt._zod.run(payload, ctx);
@@ -6164,7 +6164,7 @@ var $ZodDiscriminatedUnion = /* @__PURE__ */ $constructor("$ZodDiscriminatedUnio
       note: "No matching discriminator",
       discriminator: def.discriminator,
       options: Array.from(disc.value.keys()).filter((value2) => disc.value.get(value2) !== null),
-      input: input2,
+      input: input3,
       path: [def.discriminator],
       inst
     });
@@ -6174,9 +6174,9 @@ var $ZodDiscriminatedUnion = /* @__PURE__ */ $constructor("$ZodDiscriminatedUnio
 var $ZodIntersection = /* @__PURE__ */ $constructor("$ZodIntersection", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload, ctx) => {
-    const input2 = payload.value;
-    const left = def.left._zod.run({ value: input2, issues: [] }, ctx);
-    const right = def.right._zod.run({ value: input2, issues: [] }, ctx);
+    const input3 = payload.value;
+    const left = def.left._zod.run({ value: input3, issues: [] }, ctx);
+    const right = def.right._zod.run({ value: input3, issues: [] }, ctx);
     const async = left instanceof Promise || right instanceof Promise;
     if (async) {
       return Promise.all([left, right]).then(([left2, right2]) => {
@@ -6291,10 +6291,10 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
   const memo2 = globalConfig.memoizer;
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
-    const input2 = payload.value;
-    if (!Array.isArray(input2)) {
+    const input3 = payload.value;
+    if (!Array.isArray(input3)) {
       payload.issues.push({
-        input: input2,
+        input: input3,
         inst,
         expected: "tuple",
         code: "invalid_type"
@@ -6306,23 +6306,23 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
     const optinStart = getTupleOptStart(items, "optin");
     const optoutStart = getTupleOptStart(items, "optout");
     if (!def.rest) {
-      if (input2.length < optinStart) {
+      if (input3.length < optinStart) {
         payload.issues.push({
           code: "too_small",
           minimum: optinStart,
           inclusive: true,
-          input: input2,
+          input: input3,
           inst,
           origin: "array"
         });
         return payload;
       }
-      if (input2.length > items.length) {
+      if (input3.length > items.length) {
         payload.issues.push({
           code: "too_big",
           maximum: items.length,
           inclusive: true,
-          input: input2,
+          input: input3,
           inst,
           origin: "array"
         });
@@ -6332,7 +6332,7 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
     const abortEarly = def.rest ? ctx?.abortEarly : void 0;
     let itemAborted = false;
     for (let i = 0; i < items.length; i++) {
-      const r = items[i]._zod.run({ value: input2[i], issues: [] }, ctx);
+      const r = items[i]._zod.run({ value: input3[i], issues: [] }, ctx);
       if (r instanceof Promise) {
         proms.push(r.then((rr) => {
           itemResults[i] = rr;
@@ -6345,7 +6345,7 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
     }
     if (def.rest && !itemAborted) {
       let i = items.length - 1;
-      const rest = input2.slice(items.length);
+      const rest = input3.slice(items.length);
       let seen = payload.issues.length;
       for (const el of rest) {
         if (abortEarly && payload.issues.length !== seen) {
@@ -6363,9 +6363,9 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
       }
     }
     if (proms.length) {
-      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input2, optoutStart));
+      return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input3, optoutStart));
     }
-    return handleTupleResults(itemResults, payload, items, input2, optoutStart);
+    return handleTupleResults(itemResults, payload, items, input3, optoutStart);
   };
 });
 function getTupleOptStart(items, key3) {
@@ -6382,10 +6382,10 @@ function handleTupleResult(result, final, index) {
   }
   final.value[index] = result.value;
 }
-function handleTupleResults(itemResults, final, items, input2, optoutStart) {
+function handleTupleResults(itemResults, final, items, input3, optoutStart) {
   for (let i = 0; i < items.length; i++) {
     const r = itemResults[i];
-    const isPresent = i < input2.length;
+    const isPresent = i < input3.length;
     if (!isPresent && i >= optoutStart && items[i]._zod.optin === "optional") {
       final.value.length = i;
       break;
@@ -6399,7 +6399,7 @@ function handleTupleResults(itemResults, final, items, input2, optoutStart) {
     }
     final.value[i] = r.value;
   }
-  for (let i = final.value.length - 1; i >= input2.length; i--) {
+  for (let i = final.value.length - 1; i >= input3.length; i--) {
     if (items[i]._zod.optout === "optional" && final.value[i] === void 0) {
       final.value.length = i;
     } else {
@@ -6413,12 +6413,12 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   const memo2 = globalConfig.memoizer;
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
-    const input2 = payload.value;
-    if (!isPlainObject(input2)) {
+    const input3 = payload.value;
+    if (!isPlainObject(input3)) {
       payload.issues.push({
         expected: "record",
         code: "invalid_type",
-        input: input2,
+        input: input3,
         inst
       });
       return payload;
@@ -6451,7 +6451,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           const outKey = keyResult.value;
           if (outKey === "__proto__")
             continue;
-          const result = def.valueType._zod.run({ value: input2[key3], issues: [] }, ctx);
+          const result = def.valueType._zod.run({ value: input3[key3], issues: [] }, ctx);
           if (result instanceof Promise) {
             proms.push(result.then((result2) => {
               if (result2.issues.length) {
@@ -6468,12 +6468,12 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         }
       }
       let unrecognized;
-      for (const key3 in input2) {
+      for (const key3 in input3) {
         if (!recordKeys.has(key3)) {
           if (def.mode === "loose") {
             if (key3 === "__proto__")
               continue;
-            payload.value[key3] = input2[key3];
+            payload.value[key3] = input3[key3];
           } else {
             unrecognized = unrecognized ?? [];
             unrecognized.push(key3);
@@ -6483,7 +6483,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
       if (unrecognized && unrecognized.length > 0) {
         payload.issues.push({
           code: "unrecognized_keys",
-          input: input2,
+          input: input3,
           inst,
           keys: unrecognized,
           continue: true
@@ -6492,10 +6492,10 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
     } else {
       payload.value = memo2 ? memo2.alloc(inst, payload, {}, ctx) : {};
       let unrecognized;
-      for (const key3 of Reflect.ownKeys(input2)) {
+      for (const key3 of Reflect.ownKeys(input3)) {
         if (key3 === "__proto__")
           continue;
-        if (!Object.prototype.propertyIsEnumerable.call(input2, key3))
+        if (!Object.prototype.propertyIsEnumerable.call(input3, key3))
           continue;
         let keyResult = def.keyType._zod.run({ value: key3, issues: [] }, ctx);
         if (keyResult instanceof Promise) {
@@ -6513,7 +6513,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         }
         if (keyResult.issues.length) {
           if (def.mode === "loose") {
-            payload.value[key3] = input2[key3];
+            payload.value[key3] = input3[key3];
           } else if (values) {
             unrecognized = unrecognized ?? [];
             unrecognized.push(key3);
@@ -6532,7 +6532,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         const outKey = keyResult.value;
         if (outKey === "__proto__")
           continue;
-        const result = def.valueType._zod.run({ value: input2[key3], issues: [] }, ctx);
+        const result = def.valueType._zod.run({ value: input3[key3], issues: [] }, ctx);
         if (result instanceof Promise) {
           proms.push(result.then((result2) => {
             if (result2.issues.length) {
@@ -6550,7 +6550,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
       if (unrecognized && unrecognized.length > 0) {
         payload.issues.push({
           code: "unrecognized_keys",
-          input: input2,
+          input: input3,
           inst,
           keys: unrecognized,
           continue: true
@@ -6568,12 +6568,12 @@ var $ZodMap = /* @__PURE__ */ $constructor("$ZodMap", (inst, def) => {
   const memo2 = globalConfig.memoizer;
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
-    const input2 = payload.value;
-    if (!(input2 instanceof Map)) {
+    const input3 = payload.value;
+    if (!(input3 instanceof Map)) {
       payload.issues.push({
         expected: "map",
         code: "invalid_type",
-        input: input2,
+        input: input3,
         inst
       });
       return payload;
@@ -6582,7 +6582,7 @@ var $ZodMap = /* @__PURE__ */ $constructor("$ZodMap", (inst, def) => {
     payload.value = memo2 ? memo2.alloc(inst, payload, /* @__PURE__ */ new Map(), ctx) : /* @__PURE__ */ new Map();
     const abortEarly = ctx?.abortEarly;
     let seen = payload.issues.length;
-    for (const [key3, value] of input2) {
+    for (const [key3, value] of input3) {
       if (abortEarly && payload.issues.length !== seen) {
         if (aborted(payload, seen))
           break;
@@ -6592,10 +6592,10 @@ var $ZodMap = /* @__PURE__ */ $constructor("$ZodMap", (inst, def) => {
       const valueResult = def.valueType._zod.run({ value, issues: [] }, ctx);
       if (keyResult instanceof Promise || valueResult instanceof Promise) {
         proms.push(Promise.all([keyResult, valueResult]).then(([keyResult2, valueResult2]) => {
-          handleMapResult(keyResult2, valueResult2, payload, key3, input2, inst, ctx);
+          handleMapResult(keyResult2, valueResult2, payload, key3, input3, inst, ctx);
         }));
       } else {
-        handleMapResult(keyResult, valueResult, payload, key3, input2, inst, ctx);
+        handleMapResult(keyResult, valueResult, payload, key3, input3, inst, ctx);
       }
     }
     if (proms.length)
@@ -6604,7 +6604,7 @@ var $ZodMap = /* @__PURE__ */ $constructor("$ZodMap", (inst, def) => {
   };
   capSize(inst, mapSize);
 });
-function handleMapResult(keyResult, valueResult, final, key3, input2, inst, ctx) {
+function handleMapResult(keyResult, valueResult, final, key3, input3, inst, ctx) {
   if (keyResult.issues.length) {
     if (propertyKeyTypes.has(typeof key3)) {
       final.issues.push(...prefixIssues(key3, keyResult.issues));
@@ -6612,7 +6612,7 @@ function handleMapResult(keyResult, valueResult, final, key3, input2, inst, ctx)
       final.issues.push({
         code: "invalid_key",
         origin: "map",
-        input: input2,
+        input: input3,
         inst,
         issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config()))
       });
@@ -6625,7 +6625,7 @@ function handleMapResult(keyResult, valueResult, final, key3, input2, inst, ctx)
       final.issues.push({
         origin: "map",
         code: "invalid_element",
-        input: input2,
+        input: input3,
         inst,
         key: key3,
         issues: valueResult.issues.map((iss) => finalizeIssue(iss, ctx, config()))
@@ -6639,10 +6639,10 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
   const memo2 = globalConfig.memoizer;
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
-    const input2 = payload.value;
-    if (!(input2 instanceof Set)) {
+    const input3 = payload.value;
+    if (!(input3 instanceof Set)) {
       payload.issues.push({
-        input: input2,
+        input: input3,
         inst,
         expected: "set",
         code: "invalid_type"
@@ -6653,7 +6653,7 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
     payload.value = memo2 ? memo2.alloc(inst, payload, /* @__PURE__ */ new Set(), ctx) : /* @__PURE__ */ new Set();
     const abortEarly = ctx?.abortEarly;
     let seen = payload.issues.length;
-    for (const item of input2) {
+    for (const item of input3) {
       if (abortEarly && payload.issues.length !== seen) {
         if (aborted(payload, seen))
           break;
@@ -6687,14 +6687,14 @@ var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
     return new RegExp(patternValues.length ? `^(${patternValues.map((o) => escapeRegex(o.toString())).join("|")})$` : "^[^\\s\\S]$");
   });
   inst._zod.parse = (payload, _ctx) => {
-    const input2 = payload.value;
-    if (valuesSet.has(input2)) {
+    const input3 = payload.value;
+    if (valuesSet.has(input3)) {
       return payload;
     }
     payload.issues.push({
       code: "invalid_value",
       values,
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -6709,14 +6709,14 @@ var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
     return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
   });
   inst._zod.parse = (payload, _ctx) => {
-    const input2 = payload.value;
-    if (values.has(input2)) {
+    const input3 = payload.value;
+    if (values.has(input3)) {
       return payload;
     }
     payload.issues.push({
       code: "invalid_value",
       values: def.values,
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -6725,13 +6725,13 @@ var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
 var $ZodFile = /* @__PURE__ */ $constructor("$ZodFile", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload, _ctx) => {
-    const input2 = payload.value;
-    if (input2 instanceof File)
+    const input3 = payload.value;
+    if (input3 instanceof File)
       return payload;
     payload.issues.push({
       expected: "file",
       code: "invalid_type",
-      input: input2,
+      input: input3,
       inst
     });
     return payload;
@@ -7239,20 +7239,20 @@ var $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
     return payload;
   };
   inst._zod.check = (payload) => {
-    const input2 = payload.value;
-    const r = def.fn(input2);
+    const input3 = payload.value;
+    const r = def.fn(input3);
     if (r instanceof Promise) {
-      return r.then((r2) => handleRefineResult(r2, payload, input2, inst));
+      return r.then((r2) => handleRefineResult(r2, payload, input3, inst));
     }
-    handleRefineResult(r, payload, input2, inst);
+    handleRefineResult(r, payload, input3, inst);
     return;
   };
 });
-function handleRefineResult(result, payload, input2, inst) {
+function handleRefineResult(result, payload, input3, inst) {
   if (!result) {
     const _iss = {
       code: "custom",
-      input: input2,
+      input: input3,
       inst,
       // incorporates params.error into issue reporting
       path: [...inst._zod.def.path ?? []],
@@ -7484,8 +7484,8 @@ var memo = {
           else
             rechecked = true;
         }
-        const input2 = payload.value;
-        if (!isRef(input2))
+        const input3 = payload.value;
+        if (!isRef(input3))
           return base(payload, ctx);
         let state2 = ctx[STATE];
         if (!state2) {
@@ -7500,7 +7500,7 @@ var memo = {
           lastCtx = ctx;
           lastBucket = bucket;
         }
-        const hit = bucket.get(input2);
+        const hit = bucket.get(input3);
         if (hit) {
           payload.value = hit.value;
           if (hit.issues) {
@@ -9006,9 +9006,9 @@ var error12 = () => {
     nan: "NaN"
     // All other type names omitted - they fall back to raw values via ?? operator
   };
-  function getTypeName(type, input2) {
-    if (type === "number" && typeof input2 === "number" && !Number.isFinite(input2)) {
-      return String(input2);
+  function getTypeName(type, input3) {
+    if (type === "number" && typeof input3 === "number" && !Number.isFinite(input3)) {
+      return String(input3);
     }
     return TypeDictionary[type] ?? type;
   }
@@ -17456,23 +17456,23 @@ function _overwrite(tx) {
 }
 // @__NO_SIDE_EFFECTS__
 function _normalize(form) {
-  return /* @__PURE__ */ _overwrite((input2) => input2.normalize(form));
+  return /* @__PURE__ */ _overwrite((input3) => input3.normalize(form));
 }
 // @__NO_SIDE_EFFECTS__
 function _trim() {
-  return /* @__PURE__ */ _overwrite((input2) => input2.trim());
+  return /* @__PURE__ */ _overwrite((input3) => input3.trim());
 }
 // @__NO_SIDE_EFFECTS__
 function _toLowerCase() {
-  return /* @__PURE__ */ _overwrite((input2) => input2.toLowerCase());
+  return /* @__PURE__ */ _overwrite((input3) => input3.toLowerCase());
 }
 // @__NO_SIDE_EFFECTS__
 function _toUpperCase() {
-  return /* @__PURE__ */ _overwrite((input2) => input2.toUpperCase());
+  return /* @__PURE__ */ _overwrite((input3) => input3.toUpperCase());
 }
 // @__NO_SIDE_EFFECTS__
 function _slugify() {
-  return /* @__PURE__ */ _overwrite((input2) => slugify(input2));
+  return /* @__PURE__ */ _overwrite((input3) => slugify(input3));
 }
 // @__NO_SIDE_EFFECTS__
 function _array(Class2, element, params) {
@@ -17778,8 +17778,8 @@ function _stringbool(Classes, _params) {
     type: "pipe",
     in: stringSchema,
     out: booleanSchema,
-    transform: ((input2, payload) => {
-      let data = input2;
+    transform: ((input3, payload) => {
+      let data = input3;
       if (params.case !== "sensitive")
         data = data.toLowerCase();
       if (truthySet.has(data)) {
@@ -17798,8 +17798,8 @@ function _stringbool(Classes, _params) {
         return {};
       }
     }),
-    reverseTransform: ((input2, _payload) => {
-      if (input2 === true) {
+    reverseTransform: ((input3, _payload) => {
+      if (input3 === true) {
         return truthyArray[0] || "true";
       } else {
         return falsyArray[0] || "false";
@@ -19072,9 +19072,9 @@ var allProcessors = {
   optional: optionalProcessor,
   lazy: lazyProcessor
 };
-function toJSONSchema(input2, params) {
-  if ("_idmap" in input2) {
-    const registry2 = input2;
+function toJSONSchema(input3, params) {
+  if ("_idmap" in input3) {
+    const registry2 = input3;
     const ctx2 = initializeContext({ ...params, processors: allProcessors });
     const defs = {};
     for (const entry of registry2._idmap.entries()) {
@@ -19102,9 +19102,9 @@ function toJSONSchema(input2, params) {
     return { schemas };
   }
   const ctx = initializeContext({ ...params, processors: allProcessors });
-  processSchema(input2, ctx);
-  extractDefs(ctx, input2);
-  return finalize(ctx, input2);
+  processSchema(input3, ctx);
+  extractDefs(ctx, input3);
+  return finalize(ctx, input3);
 }
 
 // node_modules/zod/v4/core/json-schema-generator.js
@@ -21950,7 +21950,7 @@ var relationSchema = external_exports.object({ id: key, kind, from: key, to: key
 var snapshotSchema = external_exports.object({ schemaVersion: external_exports.literal(1), repositoryId: key, revision: external_exports.string().min(1).max(300), artifacts: external_exports.array(artifactSchema).max(5e3), entities: external_exports.array(entitySchema).max(3e4), relations: external_exports.array(relationSchema).max(6e4) }).strict();
 var syncSchema = external_exports.object({ projectId: external_exports.string(), expectedSnapshot: external_exports.string().nullable(), snapshot: snapshotSchema }).strict();
 var localPathsSchema = external_exports.array(external_exports.string().max(600).refine((path) => safeRelativePath(path))).max(8);
-var flowSchema = external_exports.object({ projectId: external_exports.string(), pipelineId: external_exports.string().default("main"), intent: external_exports.string().min(1).max(4e3), requestKey: external_exports.string().min(1).max(160), expectedVersion: external_exports.string().optional(), seedIds: external_exports.array(key).max(20).default([]), allowEvidence: external_exports.boolean().default(false), onDemandIndex: external_exports.boolean().optional(), refreshPaths: localPathsSchema.optional(), view: external_exports.enum(["structure", "flow"]).default("structure") }).strict();
+var flowSchema = external_exports.object({ projectId: external_exports.string(), pipelineId: external_exports.string().default("main"), intent: external_exports.string().min(1).max(4e3), requestKey: external_exports.string().min(1).max(160), expectedVersion: external_exports.string().optional(), seedIds: external_exports.array(key).max(20).default([]), allowEvidence: external_exports.boolean().default(false), onDemandIndex: external_exports.boolean().optional(), refreshPaths: localPathsSchema.optional(), view: external_exports.enum(["structure", "flow"]).default("structure"), preview: external_exports.boolean().optional(), handoff: external_exports.boolean().optional(), currentBehaviorOnly: external_exports.boolean().optional(), localGapLookup: external_exports.boolean().optional(), checkGapLeads: external_exports.boolean().optional() }).strict();
 var indexSupplySchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), requestId: key, snapshot: snapshotSchema.nullable() }).strict();
 var evidenceSchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), files: external_exports.array(external_exports.object({ requestId: key, artifactId: key, hash: external_exports.string().regex(/^[a-f0-9]{64}$/), path: external_exports.string().max(600), startLine: external_exports.number().int().positive(), endLine: external_exports.number().int().positive(), content: external_exports.string(), truncated: external_exports.boolean().optional() }).strict()).max(8) }).strict();
 var hash2 = (value) => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
@@ -21989,6 +21989,32 @@ var range = ({ loc }) => ({ startLine: loc.start.line, endLine: loc.end.line });
 var callable = (node2) => ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(node2?.type);
 var isClass = (node2) => ["ClassDeclaration", "ClassExpression"].includes(node2?.type);
 var key2 = (node2) => node2?.type === "Identifier" ? node2.name : null;
+var controlKinds = {
+  IfStatement: "branch",
+  ConditionalExpression: "branch",
+  SwitchStatement: "branch",
+  ForStatement: "loop",
+  ForInStatement: "loop",
+  ForOfStatement: "loop",
+  WhileStatement: "loop",
+  DoWhileStatement: "loop",
+  ReturnStatement: "return",
+  AwaitExpression: "await"
+};
+var statusValues = /* @__PURE__ */ new Set([
+  "queued",
+  "running",
+  "pending",
+  "paused",
+  "succeeded",
+  "failed",
+  "completed",
+  "cancelled",
+  "needs_index",
+  "needs_evidence",
+  "waiting_user",
+  "ready"
+]);
 function visit2(node2, enter, owner) {
   const next = enter(node2, owner);
   for (const value of Object.values(node2)) {
@@ -22024,10 +22050,22 @@ function memberParts(node2) {
   const owner = memberParts(node2.object);
   return owner.length ? [...owner, node2.property.name] : [];
 }
+function writtenMember(node2) {
+  if (node2?.type === "Identifier") return node2.name;
+  if (node2?.type === "ThisExpression") return "this";
+  if (node2?.type !== "MemberExpression") return "";
+  const owner = writtenMember(node2.object);
+  if (!owner) return "";
+  if (!node2.computed) return key2(node2.property) ? owner + "." + node2.property.name : "";
+  const property = node2.property.type === "BinaryExpression" && node2.property.operator === "+" ? node2.property.right : node2.property;
+  const parts = property.type === "TemplateLiteral" ? property.quasis.map((part) => part.value.raw) : [];
+  const tokens = parts.filter((part) => /^[A-Za-z_][\w/-]{0,40}$/.test(part)).map((part) => part.replace(/\/$/, ""));
+  return tokens.length ? owner + "." + tokens.join(".") : owner + "[]";
+}
 var JavaScriptAdapter = class {
   id = adapter;
   supports(path) {
-    return /\.m?js$/i.test(path);
+    return /\.[cm]?js$/i.test(path);
   }
   extract({ text, artifactId, path }) {
     const options = { ecmaVersion: "latest", locations: true, allowHashBang: true };
@@ -22035,11 +22073,12 @@ var JavaScriptAdapter = class {
     try {
       tree = import_acorn.default.parse(text, { ...options, sourceType: "module" });
     } catch (error62) {
-      if (!/\.js$/i.test(path) || !(error62 instanceof SyntaxError)) throw error62;
+      if (!/\.c?js$/i.test(path) || !(error62 instanceof SyntaxError)) throw error62;
       tree = import_acorn.default.parse(text, { ...options, sourceType: "script" });
     }
     const entities = [], relations = [], symbols = /* @__PURE__ */ new Map(), occurrences = /* @__PURE__ */ new Map(), imports = /* @__PURE__ */ new Map(), bindings = /* @__PURE__ */ new Map();
-    const topFunctions = /* @__PURE__ */ new Set();
+    const topFunctions = /* @__PURE__ */ new Set(), writes = /* @__PURE__ */ new Set();
+    let dynamicScope = false;
     for (const statement of tree.body) {
       const declaration = statement.type.startsWith("Export") ? statement.declaration : statement;
       if (declaration?.type === "FunctionDeclaration" && declaration.id) topFunctions.add(declaration.id.name);
@@ -22087,6 +22126,10 @@ var JavaScriptAdapter = class {
         for (const param of node2.params) bindingNames(param, names);
       }
       if (node2.type === "CatchClause") bindingNames(node2.param, names);
+      if (node2.type === "AssignmentExpression") bindingNames(node2.left, writes);
+      if (node2.type === "UpdateExpression") bindingNames(node2.argument, writes);
+      if (node2.type === "ForInStatement" || node2.type === "ForOfStatement") bindingNames(node2.left, writes);
+      if (node2.type === "WithStatement" || node2.type === "CallExpression" && key2(node2.callee) === "eval") dynamicScope = true;
       for (const name of names) bindings.set(name, (bindings.get(name) ?? 0) + 1);
     });
     visit2(tree, (node2, owner) => {
@@ -22107,10 +22150,33 @@ var JavaScriptAdapter = class {
         const { id, kind: kind2 } = symbol2;
         return { id, classId: kind2 === "class" ? id : kind2 === "method" ? owner.classId : null };
       }
+      const control = controlKinds[node2.type];
+      if (control) {
+        const subject = node2.test ?? node2.discriminant ?? node2.right ?? node2.argument;
+        const identifiers = memberParts(subject?.type === "CallExpression" ? subject.callee : subject);
+        const location = subject ?? { loc: { start: node2.loc.start, end: node2.loc.start } };
+        const operation = addSymbol({ loc: location.loc }, [control, identifiers.join(".")].filter(Boolean).join(" "), "operation", owner.id);
+        addRelation(control, owner.id, location, { to: operation });
+      }
       if (node2.type === "AssignmentExpression" && node2.operator === "=" && node2.right.type === "ThisExpression" && owner.classId) {
         const [receiver, property, ...rest] = memberParts(node2.left);
         if (receiver && receiver !== "this" && property && !rest.length) {
           addRelation("assigns_receiver", owner.classId, node2, { targetName: property });
+        }
+      }
+      if (node2.type === "AssignmentExpression" && node2.left.type === "MemberExpression") {
+        const member = writtenMember(node2.left);
+        if (member) {
+          const state2 = /(?:^|\.)(?:status|state|phase)$/.test(member) && statusValues.has(node2.right.value) ? " " + node2.right.value : "";
+          const operation = addSymbol(node2.left, "write " + member + state2, "operation", owner.id);
+          addRelation("writes", owner.id, node2.left, { to: operation });
+        }
+      }
+      if (node2.type === "BinaryExpression" && ["===", "==", "!==", "!="].includes(node2.operator)) {
+        const member = node2.left.type === "MemberExpression" ? writtenMember(node2.left) : "";
+        if (/(?:^|\.)(?:status|state|phase)$/.test(member) && statusValues.has(node2.right.value)) {
+          const operation = addSymbol(node2, "check " + member + " " + node2.right.value, "operation", owner.id);
+          addRelation("checks", owner.id, node2, { to: operation });
         }
       }
       if (node2.type === "CallExpression") {
@@ -22120,14 +22186,25 @@ var JavaScriptAdapter = class {
         let targetName = parts.join(".") || "<dynamic call>";
         if (binding && (binding.imported !== "*" || tail.length)) {
           targetName = binding.path + "#" + (binding.imported === "*" ? tail.join(".") : [binding.imported, ...tail].join("."));
-        } else if (!tail.length && topFunctions.has(first) && bindings.get(first) === 1) {
+        } else if (!dynamicScope && !tail.length && topFunctions.has(first) && !writes.has(first) && bindings.get(first) === 1) {
           targetName = "#" + first;
         }
         addRelation("calls", owner.id, node2.callee, { targetName });
+        for (const argument of node2.arguments) {
+          if (callable(argument)) {
+            const callback = addSymbol(argument, "callback for " + targetName, "function", owner.id);
+            addRelation("passes_callback", owner.id, node2.callee, { to: callback });
+          }
+        }
       }
       return owner;
     }, { id: artifactId, classId: null });
     const top = new Map(entities.filter((entity) => entity.parentId === artifactId).map((entity) => [entity.name, entity.id]));
+    for (const relation of relations) {
+      if (relation.kind !== "calls" || !relation.targetName.startsWith("#")) continue;
+      const to = top.get(relation.targetName.slice(1));
+      if (to) Object.assign(relation, { to, provenance: provenance("resolved") });
+    }
     for (const statement of tree.body) {
       if (statement.type === "ExportDefaultDeclaration") {
         const to = symbols.get(statement.declaration)?.id ?? top.get(key2(statement.declaration));
@@ -22308,8 +22385,80 @@ var PythonAdapter = class extends StructureAdapter {
     return { entities, relations };
   }
 };
+var GDScriptAdapter = class extends StructureAdapter {
+  id = "gdscript-v1";
+  supports(path) {
+    return /\.gd$/i.test(path);
+  }
+  extract({ text, artifactId }) {
+    const source = text.replace(
+      /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|#[^\r\n]*/g,
+      (match) => match.replace(/[^\r\n]/g, " ")
+    );
+    const lines = source.split("\n"), entities = [], relations = [], seen = /* @__PURE__ */ new Map(), scopes = [];
+    const indent = (line) => line.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index], startLine = index + 1;
+      if (!line.trim()) continue;
+      const depth = indent(line);
+      while (scopes.length && scopes.at(-1).depth >= depth) scopes.pop();
+      const declaration = /^\s*(?:(?:static)\s+)?func\s+([A-Za-z_]\w*)\s*\(/.exec(line);
+      if (declaration) {
+        const name = declaration[1], ordinal = seen.get(name) ?? 0;
+        seen.set(name, ordinal + 1);
+        let end = index + 1;
+        while (end < lines.length && (!lines[end].trim() || indent(lines[end]) > depth)) end++;
+        while (end > index + 1 && !lines[end - 1].trim()) end--;
+        const id = stableId(artifactId, "function", name, ordinal);
+        entities.push({
+          id,
+          kind: "function",
+          name,
+          artifactId,
+          parentId: artifactId,
+          range: { startLine, endLine: end },
+          tags: [],
+          provenance: provenance2(this.id)
+        });
+        scopes.push({ id, depth });
+        continue;
+      }
+      const owner = scopes.at(-1);
+      if (!owner) continue;
+      const branch = /^\s*(?:if|elif)\s+(.+):\s*$/.exec(line);
+      if (branch) {
+        const names = [...new Set(branch[1].match(/[A-Za-z_]\w*/g))].slice(0, 16);
+        if (names.length) {
+          const id = stableId(owner.id, "condition", startLine);
+          entities.push({
+            id,
+            kind: "operation",
+            name: ("branch " + names.join(" ")).slice(0, 240),
+            artifactId,
+            parentId: owner.id,
+            range: { startLine, endLine: startLine },
+            tags: [],
+            provenance: provenance2(this.id)
+          });
+        }
+      }
+      for (const [, targetName] of line.matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(/g)) {
+        if (/^(if|elif|while|for|match|return|assert|not|and|or)$/.test(targetName)) continue;
+        relations.push({
+          id: stableId(owner.id, "call", relations.length),
+          kind: "calls",
+          from: owner.id,
+          targetName,
+          range: { startLine, endLine: startLine },
+          provenance: provenance2(this.id, "extracted", "unresolved")
+        });
+      }
+    }
+    return { entities, relations };
+  }
+};
 var AdapterRegistry = class {
-  constructor(adapters = [new LogicManifestAdapter(), new MarkdownAdapter(), new PythonAdapter(), new JavaScriptAdapter()]) {
+  constructor(adapters = [new LogicManifestAdapter(), new MarkdownAdapter(), new PythonAdapter(), new JavaScriptAdapter(), new GDScriptAdapter()]) {
     this.adapters = adapters;
   }
   register(adapter2) {
@@ -22409,97 +22558,150 @@ async function scanWorkspace(root2, { registry: registry2 = new AdapterRegistry(
   const revision = hash2({ artifacts, entities, relations });
   return { snapshot: validateSnapshot({ schemaVersion: 1, repositoryId, revision, artifacts, entities, relations }), warnings };
 }
+async function resolveGapLocations(root2, { lookups, lookupArtifacts, lookupLimits }) {
+  if (!Array.isArray(lookups) || lookups.length > 3 || !Array.isArray(lookupArtifacts) || lookupArtifacts.length > 30 || lookupLimits?.lines !== 16 || lookupLimits?.maxChars !== 2e3) throw Error("Invalid scoped gap lookup");
+  const registry2 = new AdapterRegistry(), sites = [];
+  for (const artifact of lookupArtifacts) {
+    if (!safeRelativePath(artifact.path)) continue;
+    const adapter2 = registry2.find(artifact.path);
+    if (!adapter2) continue;
+    let text;
+    try {
+      text = await boundedRead(root2, artifact.path);
+    } catch {
+      continue;
+    }
+    if (hash2(text) !== artifact.hash) continue;
+    let data;
+    try {
+      data = adapter2.extract({ path: artifact.path, text, artifactId: artifact.id });
+    } catch {
+      continue;
+    }
+    const entities = new Map(data.entities.map((entity) => [entity.id, entity]));
+    for (const relation of data.relations) {
+      if (!relation.range || !["calls", "checks", "writes", "branch", "loop", "await", "return", "passes_callback"].includes(relation.kind)) continue;
+      const entity = entities.get(relation.to);
+      const names = (relation.targetName?.split("#").at(-1) ?? entity?.name ?? "").match(/[A-Za-z_$][\w$]*/g) ?? [];
+      if (names.length) sites.push({ artifact, line: relation.range.startLine, names: new Set(names) });
+    }
+  }
+  const requests = [], unresolved = [];
+  for (const lookup of lookups) {
+    const symbols = Array.isArray(lookup.symbols) ? lookup.symbols : [];
+    const matches = /* @__PURE__ */ new Map();
+    for (const { artifact: artifact2, line: line2, names } of sites) {
+      if (symbols.length && symbols.every((symbol2) => names.has(symbol2))) matches.set(artifact2.path + ":" + line2, { artifact: artifact2, line: line2 });
+    }
+    if (matches.size !== 1) {
+      unresolved.push(lookup);
+      continue;
+    }
+    const [{ artifact, line }] = matches.values();
+    requests.push({
+      requestId: lookup.requestId,
+      artifactId: artifact.id,
+      path: artifact.path,
+      hash: artifact.hash,
+      startLine: line,
+      endLine: Math.min(artifact.lineCount, line + lookupLimits.lines - 1),
+      maxChars: lookupLimits.maxChars
+    });
+  }
+  return { requests, unresolved };
+}
 
 // remote-plugin/connector.mjs
-{
-const args = process.argv.slice(2);
-const command = args.shift();
-const rootIndex = args.indexOf('--root');
-const upload = ['upload-snapshot','upload-index','upload-evidence'].includes(command);
-if ((!['workspace', 'scan', 'scan-files', 'evidence'].includes(command) && !upload) || rootIndex < 0 || !args[rootIndex + 1]) {
-  throw Error('Usage: node connector.mjs workspace|scan|scan-files|evidence|upload-snapshot|upload-index|upload-evidence --root DIR [--allow-evidence]. Upload inputs are JSON on stdin.');
+var args = process.argv.slice(2);
+var command = args.shift();
+var rootIndex = args.indexOf("--root");
+var upload = ["upload-snapshot", "upload-index", "upload-evidence"].includes(command);
+if (!["workspace", "scan", "scan-files", "evidence", "resolve-gaps"].includes(command) && !upload || rootIndex < 0 || !args[rootIndex + 1]) {
+  throw Error("Usage: node connector.mjs workspace|scan|scan-files|resolve-gaps|evidence|upload-snapshot|upload-index|upload-evidence --root DIR [--allow-evidence]. Upload inputs are JSON on stdin.");
 }
-const root = await realpath2(resolve2(args[rootIndex + 1]));
-const state = join(root, '.denest');
+var root = await realpath2(resolve2(args[rootIndex + 1]));
+var state = join(root, ".denest");
 await mkdir(state, { recursive: true });
-if ((await lstat2(state)).isSymbolicLink() || await realpath2(state) !== state) throw Error('DeNest state must be a local directory');
+if ((await lstat2(state)).isSymbolicLink() || await realpath2(state) !== state) throw Error("DeNest state must be a local directory");
 async function save(name, data) {
   const temporary = join(state, `${name}.${randomUUID()}.tmp`);
-  await writeFile(temporary, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  await writeFile(temporary, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 384 });
   await rename(temporary, join(state, name));
 }
-await writeFile(join(state, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
-  if (error.code !== 'EEXIST') throw error;
+await writeFile(join(state, ".gitignore"), "*\n", { flag: "wx" }).catch((error62) => {
+  if (error62.code !== "EEXIST") throw error62;
 });
 async function readRequest() {
-  let input = '';
-  process.stdin.setEncoding('utf8');
+  let input3 = "";
+  process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) {
-    input += chunk;
-    if (Buffer.byteLength(input) > 32768) throw Error('Request exceeds the local limit');
+    input3 += chunk;
+    if (Buffer.byteLength(input3) > 32768) throw Error("Request exceeds the local limit");
   }
-  return JSON.parse(input);
+  return JSON.parse(input3);
 }
-const input = upload ? await readRequest() : null;
+var input2 = upload ? await readRequest() : null;
 async function sendUpload(data) {
-  const capability=input?.uploadCapability;
-  if(typeof capability!=='string'||!/^[-\w]+\.[-\w]{43}$/.test(capability))throw Error('An upload capability is required');
-  const configured=process.env.DENEST_CONNECTOR_ORIGIN??'https://denest.ai';
-  const origin=new URL(configured);
-  if(origin.href!==origin.origin+'/'||!(origin.protocol==='https:'||origin.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(origin.hostname)))throw Error('Invalid DeNest connector origin');
-  const response=await fetch(new URL('/api/logic-upload',origin),{
-    method:'POST',redirect:'error',signal:AbortSignal.timeout(65000),
-    headers:{Authorization:'Bearer '+capability,'Content-Type':'application/json'},
-    body:JSON.stringify(data),
+  const capability = input2?.uploadCapability;
+  if (typeof capability !== "string" || !/^[-\w]+\.[-\w]{43}$/.test(capability)) throw Error("An upload capability is required");
+  const configured = process.env.DENEST_CONNECTOR_ORIGIN ?? "https://denest.ai";
+  const origin = new URL(configured);
+  if (origin.href !== origin.origin + "/" || !(origin.protocol === "https:" || origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) throw Error("Invalid DeNest connector origin");
+  const response = await fetch(new URL("/api/logic-upload", origin), {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(65e3),
+    headers: { Authorization: "Bearer " + capability, "Content-Type": "application/json" },
+    body: JSON.stringify(data)
   });
-  const result=await response.json();
-  if(!response.ok)throw Error(result.error??'DeNest upload failed');
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error ?? "DeNest upload failed");
   console.log(JSON.stringify(result));
 }
-if (command !== 'evidence' && command !== 'upload-evidence') {
-  const identityPath = join(state, 'workspace.json');
-  await writeFile(identityPath, JSON.stringify({ workspaceId: randomUUID() }) + '\n', { flag: 'wx', mode: 0o600 }).catch(error => {
-    if (error.code !== 'EEXIST') throw error;
+if (command === "resolve-gaps") {
+  console.log(JSON.stringify(await resolveGapLocations(root, await readRequest())));
+} else if (command !== "evidence" && command !== "upload-evidence") {
+  const identityPath = join(state, "workspace.json");
+  await writeFile(identityPath, JSON.stringify({ workspaceId: randomUUID() }) + "\n", { flag: "wx", mode: 384 }).catch((error62) => {
+    if (error62.code !== "EEXIST") throw error62;
   });
-  if ((await lstat2(identityPath)).isSymbolicLink()) throw Error('Workspace identity cannot be a symbolic link');
-  const { workspaceId } = JSON.parse(await readFile2(identityPath, 'utf8'));
-  if (typeof workspaceId !== 'string' || !/^[\w-]{1,100}$/.test(workspaceId)) throw Error('Invalid local workspace identity');
-  if (command === 'workspace') {
+  if ((await lstat2(identityPath)).isSymbolicLink()) throw Error("Workspace identity cannot be a symbolic link");
+  const { workspaceId } = JSON.parse(await readFile2(identityPath, "utf8"));
+  if (typeof workspaceId !== "string" || !/^[\w-]{1,100}$/.test(workspaceId)) throw Error("Invalid local workspace identity");
+  if (command === "workspace") {
     console.log(JSON.stringify({ workspaceId }));
   } else {
-    const paths = command === 'scan-files' ? await readRequest() : command === 'upload-index' ? input?.paths : undefined;
-    if(command==='upload-index'&&(!Array.isArray(paths)||paths.length>8))throw Error('Provide up to eight requested file paths');
-    const scan = command==='upload-index'&&!paths.length ? null : await scanWorkspace(root, { repositoryId: workspaceId, paths });
-    if(upload) {
-      await sendUpload(command==='upload-index'&&!scan?.snapshot.artifacts.length?null:scan.snapshot);
-      if(scan?.warnings.length)console.error(JSON.stringify({warnings:scan.warnings}));
+    const paths = command === "scan-files" ? await readRequest() : command === "upload-index" ? input2?.paths : void 0;
+    if (command === "upload-index" && (!Array.isArray(paths) || paths.length > 8)) throw Error("Provide up to eight requested file paths");
+    const scan = command === "upload-index" && !paths.length ? null : await scanWorkspace(root, { repositoryId: workspaceId, paths });
+    if (upload) {
+      await sendUpload(command === "upload-index" && !scan?.snapshot.artifacts.length ? null : scan.snapshot);
+      if (scan?.warnings.length) console.error(JSON.stringify({ warnings: scan.warnings }));
     } else {
-      const {snapshot,warnings}=scan;
-      const name = command === 'scan-files' ? `selection.${randomUUID()}.json` : 'snapshot.json';
+      const { snapshot, warnings } = scan;
+      const name = command === "scan-files" ? `selection.${randomUUID()}.json` : "snapshot.json";
       await save(name, snapshot);
       console.log(JSON.stringify({ workspaceId, snapshotPath: join(state, name), artifacts: snapshot.artifacts.length, entities: snapshot.entities.length, warnings }));
     }
   }
 } else {
-  if (!args.includes('--allow-evidence')) throw Error('Source excerpt sharing requires --allow-evidence after user authorization');
-  const requests = upload ? input?.requests : await readRequest();
-  if (!Array.isArray(requests) || requests.length < 1 || requests.length > 4) throw Error('Expected one to four evidence requests');
+  if (!args.includes("--allow-evidence")) throw Error("Source excerpt sharing requires --allow-evidence after user authorization");
+  const requests = upload ? input2?.requests : await readRequest();
+  if (!Array.isArray(requests) || requests.length > 8) throw Error("Expected up to eight evidence requests");
   const files = [];
-  let remaining = 24000;
-  const byPath = new Map();
+  let remaining = 24e3;
+  const byPath = /* @__PURE__ */ new Map();
   for (const request of requests) {
     const { path, startLine, endLine } = request;
-    if (typeof request.requestId !== 'string' || typeof request.artifactId !== 'string' ||
-        !Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine || endLine - startLine >= 120 ||
-        !Number.isInteger(request.maxChars) || request.maxChars < 1) throw Error('Invalid or oversized evidence range');
-    if(!byPath.has(path)) {
-      const text=await boundedRead(root,path);
-      byPath.set(path,{hash:hash2(text),lines:text.split('\n')});
+    if (typeof request.requestId !== "string" || typeof request.artifactId !== "string" || !Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine || endLine - startLine >= 120 || !Number.isInteger(request.maxChars) || request.maxChars < 1) throw Error("Invalid or oversized evidence range");
+    if (!byPath.has(path)) {
+      const text = await boundedRead(root, path);
+      byPath.set(path, { hash: hash2(text), lines: text.split("\n") });
     }
-    const file=byPath.get(path);
-    if (file.hash !== request.hash) throw Error('Artifact changed. Sync the metadata and request a new flow.');
-    const {lines}=file;
-    if (endLine > lines.length) throw Error('Evidence range is outside the artifact');
+    const file2 = byPath.get(path);
+    if (file2.hash !== request.hash) throw Error("Artifact changed. Sync the metadata and request a new flow.");
+    const { lines } = file2;
+    if (endLine > lines.length) throw Error("Evidence range is outside the artifact");
     const selected = [];
     const limit = Math.min(request.maxChars, remaining);
     let length = 0;
@@ -22509,17 +22711,16 @@ if (command !== 'evidence' && command !== 'upload-evidence') {
       selected.push(line);
       length = nextLength;
     }
-    if (!selected.length) throw Error('Evidence exceeds the local character budget');
-    const content = selected.join('\n');
+    if (!selected.length) throw Error("Evidence exceeds the local character budget");
+    const content = selected.join("\n");
     remaining -= content.length;
     const actualEnd = startLine + selected.length - 1;
     files.push({ requestId: request.requestId, artifactId: request.artifactId, hash: request.hash, path, startLine, endLine: actualEnd, content, truncated: actualEnd < endLine });
   }
-  if(upload)await sendUpload(files);
+  if (upload) await sendUpload(files);
   else {
-    const name=`evidence.${randomUUID()}.json`;
+    const name = `evidence.${randomUUID()}.json`;
     await save(name, files);
-    console.log(JSON.stringify({ evidencePath: join(state, name), files: files.length, characters: 24000 - remaining }));
+    console.log(JSON.stringify({ evidencePath: join(state, name), files: files.length, characters: 24e3 - remaining }));
   }
-}
 }
