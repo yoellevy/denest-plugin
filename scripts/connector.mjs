@@ -22021,6 +22021,7 @@ var statusValues = /* @__PURE__ */ new Set([
   "waiting_user",
   "ready"
 ]);
+var handoffName = (node2) => node2?.type === "Literal" && typeof node2.value === "string" && node2.value.length <= 64 && /^[a-z]+(?:_[a-z]+){1,5}$/.test(node2.value) ? node2.value : null;
 function visit2(node2, enter, owner) {
   const next = enter(node2, owner);
   for (const value of Object.values(node2)) {
@@ -22178,6 +22179,10 @@ var JavaScriptAdapter = class {
           addRelation("writes", owner.id, node2.left, { to: operation });
         }
       }
+      if (node2.type === "Property" && !node2.computed && ["status", "state", "phase"].includes(key2(node2.key)) && node2.value?.type === "Literal" && statusValues.has(node2.value.value)) {
+        const operation = addSymbol(node2, "write " + key2(node2.key) + " " + node2.value.value, "operation", owner.id);
+        addRelation("writes", owner.id, node2, { to: operation });
+      }
       if (node2.type === "BinaryExpression" && ["===", "==", "!==", "!="].includes(node2.operator)) {
         const member = node2.left.type === "MemberExpression" ? writtenMember(node2.left) : "";
         if (/(?:^|\.)(?:status|state|phase)$/.test(member) && statusValues.has(node2.right.value)) {
@@ -22196,11 +22201,18 @@ var JavaScriptAdapter = class {
           targetName = "#" + first;
         }
         addRelation("calls", owner.id, node2.callee, { targetName });
+        const callbacks = [];
         for (const argument of node2.arguments) {
           if (callable(argument)) {
             const callback = addSymbol(argument, "callback for " + targetName, "function", owner.id);
             addRelation("passes_callback", owner.id, node2.callee, { to: callback });
+            callbacks.push(callback);
           }
+        }
+        const name = handoffName(node2.arguments[0]);
+        if (name) {
+          if (callbacks.length) addRelation("handles", owner.id, node2.callee, { targetName: name, to: callbacks.at(-1) });
+          else addRelation("sends", owner.id, node2.callee, { targetName: name });
         }
       }
       return owner;
@@ -22521,6 +22533,57 @@ async function boundedRead(root, path, { maxBytes = 1e6 } = {}) {
   if (buffer.length > maxBytes || buffer.includes(0)) throw Error("Binary or oversized artifact excluded");
   return buffer.toString("utf8");
 }
+async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () => {
+} } = {}) {
+  root = await realpath(root);
+  const files = [], excluded = (path) => exclude.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
+  const walk = async (dir) => {
+    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+      const absolute = resolve(dir, entry.name), path = relative(root, absolute).split(sep).join("/");
+      if (entry.isSymbolicLink() || excluded(path)) continue;
+      if (entry.isDirectory()) {
+        if (excludedDirectories.has(entry.name)) continue;
+        onDirectory(path);
+        await walk(absolute);
+      } else if (entry.isFile() && !excludedFile(entry.name)) {
+        if (files.length >= maxFiles) throw Error("Workspace exceeds maxFiles; narrow the root or raise the explicit local limit");
+        files.push(path);
+      }
+    }
+  };
+  await walk(root);
+  return files;
+}
+async function handoffPartners(root, snapshot, { limit = 2, registry: registry2 = new AdapterRegistry() } = {}) {
+  if (limit < 1) return [];
+  const have = new Set(snapshot.artifacts.map((artifact) => artifact.path));
+  const handled = new Set(snapshot.relations.filter((relation) => relation.kind === "handles").map((relation) => relation.targetName));
+  const wanted = [...new Set(snapshot.relations.filter((relation) => relation.kind === "sends" && !handled.has(relation.targetName)).map((relation) => relation.targetName))];
+  if (!wanted.length) return [];
+  const partners = [];
+  for (const path of await listFiles(root)) {
+    if (have.has(path) || !registry2.find(path)) continue;
+    let text;
+    try {
+      text = await boundedRead(root, path);
+    } catch {
+      continue;
+    }
+    const names = wanted.filter((name) => text.includes("'" + name + "'") || text.includes('"' + name + '"'));
+    if (!names.length) continue;
+    let found;
+    try {
+      found = registry2.find(path).extract({ text, artifactId: "partner", path });
+    } catch {
+      continue;
+    }
+    if (found.relations.some((relation) => relation.kind === "handles" && names.includes(relation.targetName))) {
+      partners.push(path);
+      if (partners.length >= limit) break;
+    }
+  }
+  return partners;
+}
 async function scanWorkspace(root, { registry: registry2 = new AdapterRegistry(), repositoryId, maxFiles = 2e3, maxBytes = 1e6, exclude = [], paths } = {}) {
   root = await realpath(root);
   repositoryId ??= stableId("workspace", root);
@@ -22532,21 +22595,7 @@ async function scanWorkspace(root, { registry: registry2 = new AdapterRegistry()
     if (parent) relations.push({ id: stableId(parent, id, "contains"), kind: "contains", from: parent, to: id, provenance: own2("filesystem-v1") });
   };
   const excluded = (path) => exclude.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
-  const walk = async (dir) => {
-    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      const absolute = resolve(dir, entry.name), path = relative(root, absolute).split(sep).join("/");
-      if (entry.isSymbolicLink() || excluded(path)) continue;
-      if (entry.isDirectory()) {
-        if (excludedDirectories.has(entry.name)) continue;
-        addDirectory(path);
-        await walk(absolute);
-      } else if (entry.isFile() && !excludedFile(entry.name)) {
-        if (filePaths.length >= maxFiles) throw Error("Workspace exceeds maxFiles; narrow the root or raise the explicit local limit");
-        filePaths.push(path);
-      }
-    }
-  };
-  if (paths === void 0) await walk(root);
+  if (paths === void 0) filePaths.push(...await listFiles(root, { maxFiles, exclude, onDirectory: addDirectory }));
   else {
     if (!Array.isArray(paths) || paths.length < 1 || paths.length > 12 || !paths.every((path) => safeRelativePath(path) && path.length <= 600)) throw Error("Provide one to twelve repository-relative file paths");
     filePaths.push(...[...new Set(paths)].filter((path) => !excluded(path)).sort());
@@ -22747,9 +22796,12 @@ async function runMapFlow({
       });
     }
     if (job.status === "needs_index") {
-      const { paths, maxFiles, requestId, query } = job.result;
-      const selected = paths.length ? paths : relevantPaths((await scanWorkspace(root, { repositoryId: workspaceId })).snapshot, query ?? intent, maxFiles);
-      const snapshot = selected.length ? (await scanWorkspace(root, { repositoryId: workspaceId, paths: selected })).snapshot : null;
+      const { paths, maxFiles, requestId, query, partnerSlots = 0 } = job.result;
+      const room = Math.min(partnerSlots, maxFiles - Math.min(paths.length, maxFiles));
+      const selected = paths.length ? paths : relevantPaths((await scanWorkspace(root, { repositoryId: workspaceId })).snapshot, query ?? intent, maxFiles - room);
+      let snapshot = selected.length ? (await scanWorkspace(root, { repositoryId: workspaceId, paths: selected })).snapshot : null;
+      const partners = snapshot && room > 0 ? await handoffPartners(root, snapshot, { limit: room }) : [];
+      if (partners.length) snapshot = (await scanWorkspace(root, { repositoryId: workspaceId, paths: [...selected, ...partners] })).snapshot;
       const batch = snapshot?.artifacts.length ? snapshot : null;
       const packed = batch && JSON.stringify(batch).length > 4e5 ? packSnapshot(batch) : null;
       if (packed && packed.data.length > packedSnapshotSchema.shape.data.maxLength) throw Error("The requested files are too large to index in one map; name fewer files in the intent");
