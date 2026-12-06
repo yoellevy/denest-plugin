@@ -49,7 +49,8 @@ export async function connect(profile,{login=false}={}){
    const code=await callback;await transport.finishAuth(code);await client.close();({client,transport}=make());await client.connect(transport);
   }
   const call=async(name,args={})=>{
-   const result=await client.callTool({name,arguments:args});if(result.isError)throw Error('DeNest rejected '+name);
+   const result=await client.callTool({name,arguments:args});
+   if(result.isError){const reason=result.content?.find(item=>item.type==='text')?.text?.trim().slice(0,500);throw Error('DeNest rejected '+name+(reason?': '+reason:''));}
    if(result.structuredContent)return result.structuredContent;
    const text=result.content.find(item=>item.type==='text')?.text;if(!text)throw Error('Invalid DeNest response');return JSON.parse(text);
   };

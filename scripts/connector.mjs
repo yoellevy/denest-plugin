@@ -21941,6 +21941,7 @@ import { spawnSync } from "node:child_process";
 
 // logic/schema.mjs
 import { createHash } from "node:crypto";
+import { gzipSync, gunzipSync } from "node:zlib";
 var key = external_exports.string().min(1).max(300);
 var kind = external_exports.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/);
 var locationSchema = external_exports.object({ startLine: external_exports.number().int().positive(), endLine: external_exports.number().int().positive() }).strict().refine((v) => v.endLine >= v.startLine);
@@ -21954,7 +21955,9 @@ var localPathsSchema = external_exports.array(external_exports.string().max(600)
 var mapEvidenceBytes = 6144;
 var mapEvidenceRanges = 4;
 var flowSchema = external_exports.object({ projectId: external_exports.string(), pipelineId: external_exports.string().default("main"), intent: external_exports.string().min(1).max(4e3).optional(), continueJobId: external_exports.string().min(1).max(160).optional(), requestKey: external_exports.string().min(1).max(160), expectedVersion: external_exports.string().optional(), seedIds: external_exports.array(key).max(20).default([]), allowEvidence: external_exports.boolean().default(false), onDemandIndex: external_exports.boolean().optional(), refreshPaths: localPathsSchema.optional(), view: external_exports.enum(["structure", "flow"]).default("structure"), preview: external_exports.boolean().optional() }).strict();
-var indexSupplySchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), requestId: key, snapshot: snapshotSchema.nullable() }).strict();
+var packedSnapshotSchema = external_exports.object({ encoding: external_exports.literal("gzip-base64"), data: external_exports.string().min(1).max(15e5) }).strict();
+var packSnapshot = (snapshot) => ({ encoding: "gzip-base64", data: gzipSync(JSON.stringify(snapshot)).toString("base64") });
+var indexSupplySchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), requestId: key, snapshot: snapshotSchema.nullable().optional(), packedSnapshot: packedSnapshotSchema.optional() }).strict();
 var evidenceSchema = external_exports.object({ projectId: external_exports.string(), jobId: external_exports.string(), files: external_exports.array(external_exports.object({ requestId: key, artifactId: key, hash: external_exports.string().regex(/^[a-f0-9]{64}$/), path: external_exports.string().max(600), startLine: external_exports.number().int().positive(), endLine: external_exports.number().int().positive(), content: external_exports.string(), truncated: external_exports.boolean().optional() }).strict()).max(8), skipped: external_exports.array(key).max(8).optional() }).strict();
 var hash2 = (value) => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 var stableId = (...parts) => hash2(parts).slice(0, 32);
@@ -22725,7 +22728,10 @@ async function runMapFlow({
       const { paths, maxFiles, requestId, query } = job.result;
       const selected = paths.length ? paths : relevantPaths((await scanWorkspace(root, { repositoryId: workspaceId })).snapshot, query ?? intent, maxFiles);
       const snapshot = selected.length ? (await scanWorkspace(root, { repositoryId: workspaceId, paths: selected })).snapshot : null;
-      job = await call("supply_logic_index", { projectId, jobId: job.id, requestId, snapshot: snapshot?.artifacts.length ? snapshot : null });
+      const batch = snapshot?.artifacts.length ? snapshot : null;
+      const packed = batch && JSON.stringify(batch).length > 4e5 ? packSnapshot(batch) : null;
+      if (packed && packed.data.length > packedSnapshotSchema.shape.data.maxLength) throw Error("The requested files are too large to index in one map; name fewer files in the intent");
+      job = await call("supply_logic_index", { projectId, jobId: job.id, requestId, ...packed ? { packedSnapshot: packed } : { snapshot: batch } });
       continue;
     }
     if (job.status === "needs_evidence") {
