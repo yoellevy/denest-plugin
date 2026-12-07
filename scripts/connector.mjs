@@ -42434,6 +42434,27 @@ function answer(graph, tool, query) {
     ...affected.slice(0, 20).map((item) => "- " + where(item))
   ].join("\n");
 }
+function trace(graph, query, depth = 4) {
+  const [start] = findUnits(graph, query);
+  if (!start) return `Nothing named "${query}" in the mapped code.`;
+  const lines = [where(start)], seen = /* @__PURE__ */ new Set([start.index]);
+  const walk = (index, level) => {
+    if (level > depth || lines.length >= 80) return;
+    for (const edge of [...graph.out[index]].sort((a, b) => a.line - b.line)) {
+      if (lines.length >= 80) {
+        lines.push("  ".repeat(level) + "\u2026");
+        return;
+      }
+      const unit = graph.units[edge.to];
+      if (seen.has(edge.to)) continue;
+      seen.add(edge.to);
+      lines.push(`${"  ".repeat(level)}\u2192 ${where(unit)} (called at line ${edge.line}${edge.proven ? "" : ", likely"}${edge.label && !edge.label.startsWith("calls") ? ", " + edge.label : ""})`);
+      walk(edge.to, level + 1);
+    }
+  };
+  walk(start.index, 1);
+  return lines.join("\n");
+}
 function serve({ root = process.env.DENEST_WORKSPACE ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd() } = {}) {
   const remote = new Remote(), workspaces = /* @__PURE__ */ new Map();
   const workspace = async (path) => {
@@ -42441,7 +42462,7 @@ function serve({ root = process.env.DENEST_WORKSPACE ?? process.env.CLAUDE_PROJE
     if (!workspaces.has(key2)) workspaces.set(key2, new Workspace(key2, remote).init());
     return workspaces.get(key2);
   };
-  const server = new McpServer({ name: "denest", version: version2 });
+  const server = new McpServer({ name: "denest", version: version2 }, { instructions: "DeNest holds a resolved map of this workspace code structure. For any question about how code works, where something is defined, who calls what, what runs when something happens, or what a change affects, call trace, find, callers, callees or impact first. They answer in one call with exact path:line locations, so open only the lines you need instead of grepping and reading whole files. Use map to draw a flow on the DeNest canvas for the developer." });
   const text = (value) => ({ content: [{ type: "text", text: value }] });
   const tool = (name, description, schema, run) => server.registerTool(name, { description, inputSchema: schema }, async (args) => {
     try {
@@ -42486,6 +42507,12 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
         `${synced.sent} changed files synced; ${((performance.now() - started) / 1e3).toFixed(1)} s.${result.naming === "pending" ? " Plain-language names arrive on the canvas in a few seconds." : ""}`
       ].join("\n");
     }
+  );
+  tool(
+    "trace",
+    'What runs from a function onward, as an indented call tree with path:line for every step (several levels in one call). Use for "what happens when\u2026" and flow questions.',
+    { from: external_exports.string().min(1).max(300).describe("Function name, Class.method or path:line"), depth: external_exports.number().int().min(1).max(6).optional(), ...workspaceArg },
+    async (args) => trace((await ready(args)).graph, args.from, args.depth ?? 4)
   );
   for (const [name, description] of [
     ["find", "Find functions, methods, routes or agent tools by name or path:line. Returns where each is defined and how connected it is."],
@@ -42586,6 +42613,7 @@ export {
   answer,
   findUnits,
   serve,
+  trace,
   version2 as version,
   workspaceIdentity
 };
