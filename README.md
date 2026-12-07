@@ -1,12 +1,12 @@
 # DeNest
 
-Connect your coding agent to DeNest to create and review workflow maps. The plugin includes guided setup, workspace skills, a Claude guide agent, a local metadata helper and the hosted MCP connection.
+DeNest maps your codebase on a visual canvas and gives your coding agent short, exact answers about code structure (where things are, who calls what, what a change affects) instead of reading files. Code stays on your machine: a small local reader sends only structural facts, and the DeNest server builds the maps.
 
 ## Install
 
 Requires Node.js 20 or later for the local helper. It includes its dependencies.
 
-In Claude Code, run `/plugin marketplace add yoellevy/denest-plugin`, then `/plugin install denest@denest`. Use `/mcp` to sign in to DeNest if prompted.
+In Claude Code, run `/plugin marketplace add yoellevy/denest-plugin`, then `/plugin install denest@denest`. Ask your agent to "map this project with DeNest". The first time, a browser window opens for a one-time sign-in.
 
 For Codex on a new PC:
 
@@ -42,19 +42,26 @@ These are setup-skill statuses, not new controls in ChatGPT/Codex's settings UI.
 
 ## What runs locally
 
-The helper inventories files, hashes and structural metadata. It recognizes Markdown headings and local links, plus explicitly declared `.logic.json` structures. Other text files are inventoried without semantic parsing. It skips common secret files, symbolic links, binary files, generated directories and its own `.denest` state. Review your project's contents and choose the workspace scope before uploading metadata. File names, paths and headings can themselves contain confidential information.
+The plugin's local reader (`scripts/connector.mjs serve`) is the agent's DeNest MCP server. It:
 
-Source excerpts require explicit authorization and the helper's `--allow-evidence` option. Evidence reads are bounded to the server's requested paths, hashes and ranges. The helper writes local state under `.denest`, with a local ignore file. It makes no network requests and stores no account credentials. The coding agent sends approved data using its existing authenticated MCP connection.
+- reads files in the workspace (skipping secrets, `.env` files, `node_modules` and build output) and lists structural facts: functions, classes, call sites as written, imports, routes, URLs and line numbers. Code bodies, comments and free text are never included;
+- keeps a hash cache, so later syncs read and send only changed files, and re-syncs a few seconds after files change;
+- answers `find`, `callers`, `callees` and `impact` from a local cache of the resolved results the server returns.
 
-The hosted service performs retrieval, graph generation and planning. The public package exposes the connection and data format, local inventory behavior, and user guidance.
+Graph building (resolving calls, framework hand-offs, choosing and folding flows, naming boxes) runs on the DeNest server. Sign-in state is encrypted under `~/.denest/reader`.
 
-## Local helper
+## Agent tools
 
-For on-demand indexing, the bundled skill reuses existing metadata and fills gaps from selected files when DeNest requests it. The connector reads only those paths and returns structural metadata. Run `node scripts/connector.mjs scan --root <project-directory>` from the installed plugin directory when you specifically want a full local metadata snapshot.
+| Tool | Use |
+| --- | --- |
+| `status` | Connect and sync this workspace; returns the project canvas link |
+| `map` | Overview of the project, or the flow an intent names, in a new canvas pipeline |
+| `find`, `callers`, `callees`, `impact` | Structure lookups with exact `path:line` answers |
+| `requests` | Pending canvas requests with each block's code location, callers and callees |
+| `propose_plan` | Show a plan on the map, step by step against canvas blocks |
+| `complete_request` | Mark a canvas request done |
 
-For an authorized evidence request, pass its JSON request array on standard input to `node scripts/connector.mjs evidence --root <project-directory> --allow-evidence`. It writes a bounded local evidence packet. Remove the local `.denest/evidence.json` after use.
-
-Use the setup skill to obtain a sanitized connection report when troubleshooting. Keep authorization codes, cookies and model keys out of support reports.
+The same reader works from a terminal: `node scripts/connector.mjs map --workspace <folder> [--intent "<flow>"]`.
 
 ## Automatic Send
 

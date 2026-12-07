@@ -7,7 +7,7 @@
     {
       "name": "denest",
       "source": "./",
-      "description": "Connect to DeNest, open workflow maps and explain results from your coding agent."
+      "description": "Map your codebase on the DeNest canvas and let your coding agent look up structure instead of reading files. Code stays on your machine."
     }
   ]
 }

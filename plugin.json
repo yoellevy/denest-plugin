@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "denest",
-  "version": "0.3.9",
-  "description": "Connect to DeNest, open workflow maps and explain results from your coding agent.",
+  "version": "0.4.0",
+  "description": "Map your codebase on the DeNest canvas and let your coding agent look up structure instead of reading files. Code stays on your machine.",
   "author": {
     "name": "DeNest"
   },

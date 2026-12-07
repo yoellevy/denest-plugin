@@ -13,8 +13,11 @@ assert.equal(portable.mcpServers.denest.type, 'streamable-http');
 // OAuth is discovered from the protected HTTPS endpoint instead.
 assert.equal(portable.mcpServers.denest.extensions, undefined);
 assert.equal(claude.mcpServers, './.mcp.json');
-for (const config of [portable, legacy]) {
-  assert.equal(config.mcpServers.denest.url, 'https://denest.ai/api/mcp', 'Use the canonical OAuth resource in every client');
-}
+assert.equal(portable.mcpServers.denest.url, 'https://denest.ai/api/mcp', 'Use the canonical OAuth resource for hosted clients');
+// Claude Code runs the local reader, which signs in to the same resource itself.
+assert.equal(legacy.mcpServers.denest.command, 'node');
+assert.deepEqual(legacy.mcpServers.denest.args, ['${CLAUDE_PLUGIN_ROOT}/scripts/connector.mjs', 'serve']);
+const reader = await readFile(new URL('../scripts/connector.mjs', import.meta.url), 'utf8');
+for (const name of ['buildGraph', 'flowMap', 'chooseEntry', 'resolveCall']) assert.ok(!reader.includes(name), 'Graph-building logic must stay on the server: ' + name);
 await readFile(new URL('../' + plugin.extensions['com.openai'].onboardingSkill, import.meta.url));
 console.log(`DeNest ${plugin.version}: package identity, entry points and connection settings verified.`);

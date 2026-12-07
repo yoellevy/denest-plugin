@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "denest": {
-      "type": "http",
-      "url": "https://denest.ai/api/mcp"
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/connector.mjs", "serve"]
     }
   }
 }

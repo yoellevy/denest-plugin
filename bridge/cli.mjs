@@ -8,13 +8,11 @@ import {storage} from './storage.mjs';
 import {connect} from './connection.mjs';
 import {command} from './adapters.mjs';
 import {deliver,recover} from './worker.mjs';
-import {runMapFlow,workspaceIdentity} from '../scripts/connector.mjs';
-import {locateWithAgent} from './map-lookup.mjs';
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{profile:{type:'string',default:'default'},agent:{type:'string'},session:{type:'string'},workspace:{type:'string'},project:{type:'string'},pipeline:{type:'string',default:'main'},executable:{type:'string'},request:{type:'string'},once:{type:'boolean',default:false},intent:{type:'string'},continue:{type:'string'},'allow-evidence':{type:'boolean',default:false}}});
 async function main(){
  const action=positionals[0];
- if(!['login','link','start','status','retry','map'].includes(action)){console.log('DeNest bridge: login | map --workspace PATH (--intent TEXT | --continue JOB_ID) [--allow-evidence] | link --agent NAME --session ID --workspace PATH --project ID [--pipeline main] [--executable PATH] | start [--once] | status | retry --request ID. Optional: --profile NAME');return;}
+ if(!['login','link','start','status','retry'].includes(action)){console.log('DeNest bridge (Automatic Send): login | link --agent NAME --session ID --workspace PATH --project ID [--pipeline main] [--executable PATH] | start [--once] | status | retry --request ID. Optional: --profile NAME');return;}
  if(!/^[A-Za-z0-9_-]{1,60}$/.test(values.profile))throw Error('Invalid profile name');
  const root=join(homedir(),'.denest','bridge'),directory=join(root,values.profile);await mkdir(directory,{recursive:true,mode:0o700});
  if(action==='status'){
@@ -34,22 +32,6 @@ async function main(){
    data.config={agent:values.agent,session:values.session,workspace,projectId:values.project,pipelineId:values.pipeline,...(values.executable?{executable:resolve(values.executable)}:{})};data.ledger={};await save();console.log('Linked the selected canvas and agent session. Automatic Send starts when you run start.');return;
   }
   if(action==='login'){connection=await connect(profile,{login:true});console.log('DeNest connection verified.');return;}
-  if(action==='map'){
-   const intent=values.intent?.trim();
-   const continueJobId=values.continue?.trim();
-   if(continueJobId&&!values['allow-evidence'])throw Error('Continuing a map requires --allow-evidence');
-   if(!continueJobId&&(!intent||intent.length>4000))throw Error('A map requires an intent of up to 4000 characters');
-   const workspace=await realpath(resolve(values.workspace??process.cwd()));
-   connection=await connect(profile);
-   const linked=data.config;
-   const lookupGaps=linked?.workspace===workspace&&['codex','claude'].includes(linked.agent)
-    ? input=>locateWithAgent({...input,agent:linked.agent,executable:linked.executable}) : undefined;
-   const result=await runMapFlow({call:connection.call,root:workspace,workspaceId:await workspaceIdentity(workspace),
-    projectId:values.project,pipelineId:values.pipeline,origin:'https://denest.ai',intent,continueJobId,allowEvidence:values['allow-evidence'],lookupGaps});
-   console.log(JSON.stringify(result,null,2));
-   if(result.status==='failed')process.exitCode=1;
-   return;
-  }
   if(!data.config)throw Error('Link this profile first');const config=data.config;
   const sessionHash=createHash('sha256').update(JSON.stringify([config.agent,config.session])).digest('hex');sessionLock=join(root,sessionHash+'.lock');
   let sessionFile;try{sessionFile=await open(sessionLock,'wx',0o600);await sessionFile.writeFile(String(process.pid));await sessionFile.close();}catch{sessionLock=undefined;throw Error('Another bridge owns this agent session; review its lock before restarting');}
