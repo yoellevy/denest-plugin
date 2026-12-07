@@ -22727,6 +22727,14 @@ async function readEvidenceBatch(root, requests, remaining = mapEvidenceBytes) {
   }
   return files;
 }
+async function stalePaths(root, requests) {
+  const known = /* @__PURE__ */ new Map(), stale = /* @__PURE__ */ new Set();
+  for (const { path, hash: expected } of requests) {
+    if (!known.has(path)) known.set(path, await boundedRead(root, path).then(hash2, () => null));
+    if (known.get(path) !== expected) stale.add(path);
+  }
+  return [...stale];
+}
 function relevantPaths(snapshot, query, limit) {
   const words = (text) => text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z\d]+/g) ?? [];
   const terms = new Set(words(query).filter((term) => term.length >= 3));
@@ -22760,20 +22768,22 @@ async function runMapFlow({
   projectId = project.projectId ?? project.id;
   const canvasUrl = new URL(project.canvasUrl ?? project.canvasPath ?? `/projects/${projectId}`, origin).href;
   const pipeline = await call("get_pipeline", { projectId, pipelineId });
-  let job = await call("start_logic_flow", {
+  const begin = (key3, refreshPaths = []) => call("start_logic_flow", {
     projectId,
     pipelineId,
     ...intent ? { intent } : {},
     ...continueJobId ? { continueJobId } : {},
-    requestKey,
+    requestKey: key3,
     view: "flow",
     onDemandIndex: true,
+    ...refreshPaths.length ? { refreshPaths } : {},
     expectedVersion: pipeline.meta.currentVersion,
     preview: pipeline.graph.nodes.length > 0,
     allowEvidence,
     waitForInput: true
   });
-  let sourceBytes = 0, fallback = null, rounds = 0;
+  let job = await begin(requestKey);
+  let sourceBytes = 0, fallback = null, rounds = 0, refreshed = [];
   const result = (extra = {}) => ({
     jobId: job.id,
     projectId,
@@ -22783,6 +22793,7 @@ async function runMapFlow({
     gaps: job.result?.analysis?.gaps ?? job.result?.gaps ?? [],
     sourceBytes,
     fallback,
+    ...refreshed.length ? { refreshed: refreshed.map((item) => item.path) } : {},
     elapsedMs: Math.round(performance.now() - started),
     ...extra
   });
@@ -22849,6 +22860,15 @@ async function runMapFlow({
           }
           fallback.elapsedMs = Math.round(performance.now() - startedLookup);
         }
+      }
+      const stale = await stalePaths(root, batch);
+      if (stale.length) {
+        const restarts = new Set(refreshed.map((item) => item.round)).size;
+        if (restarts >= 3 || continueJobId || stale.length > 8 || stale.some((path) => refreshed.some((item) => item.path === path)))
+          throw Error(`Source changed during mapping: ${stale.slice(0, 3).join(", ")}`);
+        refreshed.push(...stale.map((path) => ({ path, round: restarts })));
+        job = await begin(`${requestKey}:refresh${restarts + 1}`, stale);
+        continue;
       }
       const files = await readEvidenceBatch(root, batch, mapEvidenceBytes - sourceBytes);
       const supplied = new Set(files.map((file2) => file2.requestId));
