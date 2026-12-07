@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/connector.mjs\" session-start", "timeout": 15 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Grep", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/connector.mjs\" grep-hint", "timeout": 5 }] }
+    ]
+  }
+}

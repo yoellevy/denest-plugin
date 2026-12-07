@@ -41951,7 +41951,7 @@ async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () 
 }
 
 // logic/facts.mjs
-var factsFormat = 1;
+var factsFormat = 3;
 var operationKinds = /* @__PURE__ */ new Set(["branch", "loop", "return", "await", "writes", "checks"]);
 var skippedKinds = /* @__PURE__ */ new Set(["artifact", "directory", "operation"]);
 function compactFile(meta3, { entities, relations }) {
@@ -42032,7 +42032,7 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
       continue;
     }
     read++;
-    const fileHash = hash2(text);
+    const fileHash = hash2(factsFormat + ":" + text);
     if (cached2?.facts.hash === fileHash) {
       files.set(path, { ...cached2, size: info.size, mtimeMs: info.mtimeMs });
       continue;
@@ -42040,7 +42040,8 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
     const adapter2 = registry2.find(path);
     const meta3 = { path, hash: fileHash, lines: text.split("\n").length, lang: language(path) };
     let facts = { ...meta3, status: "uninterpreted" };
-    if (adapter2) {
+    const minified = text.length / Math.max(1, meta3.lines) > 400;
+    if (adapter2 && !minified) {
       try {
         facts = { ...compactFile(meta3, adapter2.extract({ path, text, artifactId: "file" })), status: "indexed" };
       } catch {
@@ -42148,9 +42149,10 @@ async function profile() {
 var SignInRequired = class extends Error {
 };
 var Remote = class {
-  constructor() {
+  constructor({ allowSignIn = true } = {}) {
     this.connection = null;
     this.login = null;
+    this.allowSignIn = allowSignIn;
   }
   async open({ interactive = false } = {}) {
     if (this.connection) return this.connection;
@@ -42276,7 +42278,7 @@ var Remote = class {
     try {
       return await (await this.open()).call(name, args);
     } catch (error62) {
-      if (!(error62 instanceof SignInRequired)) {
+      if (!(error62 instanceof SignInRequired) || !this.allowSignIn) {
         this.connection = null;
         throw error62;
       }
@@ -42371,14 +42373,7 @@ var Workspace = class {
       this.state.graphVersion = data.version;
       await this.saveState();
     }
-    const units = data.units.map(([qname, kind, path2, start, end, entry], index) => ({ index, qname, name: qname.split(".").at(-1), kind, path: path2, start, end, entry }));
-    const out = units.map(() => []), into = units.map(() => []);
-    for (const [from, to, line, proven, label] of data.edges) {
-      const edge = { from, to, line, proven, label };
-      out[from]?.push(edge);
-      into[to]?.push(edge);
-    }
-    this.graph = { units, out, into };
+    this.graph = indexGraph(data);
   }
   // Re-sync a few seconds after files change, so the server's maps follow the code.
   watch() {
@@ -42395,6 +42390,16 @@ var Workspace = class {
     }
   }
 };
+function indexGraph(data) {
+  const units = data.units.map(([qname, kind, path, start, end, entry], index) => ({ index, qname, name: qname.split(".").at(-1), kind, path, start, end, entry }));
+  const out = units.map(() => []), into = units.map(() => []);
+  for (const [from, to, line, proven, label] of data.edges) {
+    const edge = { from, to, line, proven, label };
+    out[from]?.push(edge);
+    into[to]?.push(edge);
+  }
+  return { units, out, into };
+}
 function findUnits(graph, query) {
   const text = query.trim().toLowerCase(), match = /^(.+):(\d+)$/.exec(query.trim());
   if (match) return graph.units.filter((unit) => unit.path === match[1] && unit.start <= Number(match[2]) && unit.end >= Number(match[2])).sort((a, b) => a.end - a.start - (b.end - b.start)).slice(0, 1);
@@ -42564,12 +42569,106 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
   );
   return server;
 }
+async function hookInput() {
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) {
+    text += chunk;
+    if (text.length > 1e6) break;
+  }
+  try {
+    return JSON.parse(text || "{}");
+  } catch {
+    return {};
+  }
+}
+async function existingWorkspace(root) {
+  try {
+    const { workspaceId } = JSON.parse(await readFile3(join2(await realpath2(root), ".denest", "workspace.json"), "utf8"));
+    return typeof workspaceId === "string" && /^[-\w]{12,100}$/.test(workspaceId) ? workspaceId : null;
+  } catch {
+    return null;
+  }
+}
+async function cachedGraph(workspaceId) {
+  const dir = join2(home, "workspaces", workspaceId);
+  try {
+    const state = JSON.parse(await readFile3(join2(dir, "state.json"), "utf8"));
+    return { state, graph: indexGraph(JSON.parse(gunzipSync2(await readFile3(join2(dir, "graph.json.gz"))).toString("utf8"))) };
+  } catch {
+    return null;
+  }
+}
+var isTestPath = (path) => /(^|\/)(tests?|__tests__|fixtures|spec)\//.test(path) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(path);
+function overview(graph, canvasUrl) {
+  const units = graph.units.filter((unit) => !isTestPath(unit.path) && unit.kind !== "class");
+  const areas = /* @__PURE__ */ new Map();
+  for (const unit of units) {
+    const area = unit.path.includes("/") ? unit.path.split("/")[0] : "(root)";
+    const entry = areas.get(area) ?? { files: /* @__PURE__ */ new Set(), functions: 0 };
+    entry.files.add(unit.path);
+    entry.functions++;
+    areas.set(area, entry);
+  }
+  const degree = (unit) => graph.into[unit.index].length + graph.out[unit.index].length;
+  const entries = units.filter((unit) => unit.entry === "route" || unit.entry === "tool").sort((a, b) => degree(b) - degree(a)).slice(0, 12);
+  const hubs = units.filter((unit) => !unit.entry).sort((a, b) => degree(b) - degree(a)).slice(0, 12);
+  return [
+    "DeNest code map of this workspace (structure only, kept current by DeNest).",
+    "For structure questions (where something is, what calls what, what runs when, what a change affects) call the DeNest tools trace, callers, callees, find or impact before Grep or reading files: each answers in one call with exact path:line. Then open only the lines you need.",
+    canvasUrl ? `Canvas: ${canvasUrl}` : "",
+    "Areas: " + [...areas].sort((a, b) => b[1].functions - a[1].functions).slice(0, 10).map(([name, item]) => `${name} (${item.files.size} files, ${item.functions} functions)`).join("; "),
+    entries.length ? "Entry points:" : "",
+    ...entries.map((unit) => `- ${unit.qname} \u2014 ${unit.path}:${unit.start}`),
+    "Most connected functions:",
+    ...hubs.map((unit) => `- ${unit.qname} \u2014 ${unit.path}:${unit.start} (${graph.into[unit.index].length} callers, calls ${graph.out[unit.index].length})`)
+  ].filter(Boolean).join("\n");
+}
+function grepHint(graph, pattern) {
+  const names = [...new Set(String(pattern).match(/[A-Za-z_$][\w$]{3,}(?:\.[A-Za-z_$][\w$]+)?/g) ?? [])].slice(0, 4);
+  const found = [];
+  for (const name of names) {
+    const units = findUnits(graph, name).filter((unit) => unit.name === name.split(".").at(-1) || unit.qname === name).slice(0, 3);
+    for (const unit of units) {
+      if (found.some((item) => item.index === unit.index)) continue;
+      found.push(unit);
+    }
+  }
+  if (!found.length) return null;
+  return ["DeNest already knows these definitions (use trace for the whole flow):", ...found.slice(0, 4).map((unit) => [
+    `- ${unit.qname} \u2014 ${unit.path}:${unit.start}-${unit.end}`,
+    graph.into[unit.index].length ? `  called by: ${[...graph.into[unit.index]].sort((a, b) => isTestPath(graph.units[a.from].path) - isTestPath(graph.units[b.from].path)).slice(0, 5).map((edge) => `${graph.units[edge.from].qname} (${graph.units[edge.from].path}:${edge.line})`).join(", ")}` : "",
+    graph.out[unit.index].length ? `  calls: ${graph.out[unit.index].slice(0, 6).map((edge) => graph.units[edge.to].qname).join(", ")}` : ""
+  ].filter(Boolean).join("\n"))].join("\n");
+}
+async function runHook(kind) {
+  const input2 = await hookInput();
+  const root = input2.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+  const workspaceId = await existingWorkspace(root).catch(() => null);
+  if (!workspaceId) return;
+  let context = null;
+  if (kind === "session-start") {
+    const remote = new Remote({ allowSignIn: false }), current = await new Workspace(root, remote).init();
+    await Promise.race([current.sync().catch(() => null), new Promise((done) => setTimeout(done, 8e3))]);
+    const cached2 = current.graph ? { graph: current.graph, state: current.state } : await cachedGraph(workspaceId);
+    if (cached2) context = overview(cached2.graph, cached2.state.canvasUrl);
+  } else {
+    const cached2 = await cachedGraph(workspaceId);
+    if (cached2) context = grepHint(cached2.graph, input2.tool_input?.pattern ?? "");
+  }
+  if (context) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: kind === "session-start" ? "SessionStart" : "PreToolUse", additionalContext: context } }));
+}
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const option = (name) => {
     const index = rest.indexOf("--" + name);
     return index >= 0 ? rest[index + 1] : void 0;
   };
+  if (command === "session-start" || command === "grep-hint") {
+    await runHook(command).catch(() => {
+    });
+    process.exit(0);
+  }
   if (command === "serve") {
     await serve({ root: option("workspace") }).connect(new StdioServerTransport());
     return;
@@ -42612,6 +42711,9 @@ export {
   Workspace,
   answer,
   findUnits,
+  grepHint,
+  indexGraph,
+  overview,
   serve,
   trace,
   version2 as version,
