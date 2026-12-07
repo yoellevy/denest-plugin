@@ -42220,8 +42220,8 @@ var Remote = class {
       redirectToAuthorization: async (url2) => {
         if (!interactive) throw new SignInRequired("DeNest sign-in required");
         this.signInUrl = url2.href;
-        const executable = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
-        const child = spawn(executable, [url2.href], { shell: false, windowsHide: true, stdio: "ignore" });
+        const [executable, ...args] = process.platform === "win32" ? ["rundll32.exe", "url.dll,FileProtocolHandler"] : [process.platform === "darwin" ? "open" : "xdg-open"];
+        const child = spawn(executable, [...args, url2.href], { shell: false, windowsHide: true, stdio: "ignore" });
         child.on("error", () => {
         });
         child.unref();
