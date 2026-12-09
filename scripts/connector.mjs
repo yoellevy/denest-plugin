@@ -42577,12 +42577,7 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
     async (args) => {
       const current = await ready(args), context = await remote.call("get_request_context", { projectId: current.state.projectId, pipelineId: pipelineOf(current, args.pipeline) });
       if (!context.requests.length) return `No pending canvas requests. Canvas: ${context.canvasUrl}`;
-      return [`Pipeline ${context.pipelineId} at ${context.version}. Canvas: ${context.canvasUrl}`, ...context.requests.map((request) => [
-        `Request ${request.id} (${request.type})${request.text ? ": " + request.text : ""}`,
-        ...request.blocks.map((block) => `  - ${block.label}${block.code ? ` \u2192 ${block.code.name} at ${block.code.at}; calls ${block.code.calls.slice(0, 3).join("; ") || "nothing"}; called by ${block.code.calledBy.slice(0, 3).join("; ") || "nothing"}` : block.ref ? ` \u2192 ${block.ref}` : ""}`),
-        ...(request.brief?.notes ?? []).slice(0, 5).map((item) => `  note: ${item.text}`),
-        ...(request.brief?.blockNotes ?? []).slice(0, 5).map((item) => `  note on ${item.label}: ${item.text}`)
-      ].join("\n"))].join("\n");
+      return formatRequests(context);
     }
   );
   tool(
@@ -42610,6 +42605,81 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
       const pipeline = await remote.call("get_pipeline", { projectId: current.state.projectId, pipelineId });
       await remote.call("complete_canvas_request", { projectId: current.state.projectId, pipelineId, requestId: args.requestId, version: pipeline.meta.currentVersion, message: args.message });
       return "Request marked done on the canvas.";
+    }
+  );
+  tool(
+    "canvas_read",
+    "Read a canvas pipeline as an outline: blocks (ID, label, kind, code reference), connections and inner levels, with its current version.",
+    { pipeline: external_exports.string().max(100).optional(), level: external_exports.string().max(120).optional().describe("'root' or 'sub:<blockId>'; all levels when omitted"), ...workspaceArg },
+    async (args) => {
+      const current = await workspace(args.workspace), pipelineId = pipelineOf(current, args.pipeline);
+      const { meta: meta3, graph } = await remote.call("get_pipeline", { projectId: current.state.projectId, pipelineId });
+      return `Pipeline ${pipelineId} "${meta3.title}" at ${meta3.currentVersion}
+${outline(graph, args.level)}`;
+    }
+  );
+  tool(
+    "canvas_edit",
+    "Change a canvas pipeline with the same actions the developer has: add, edit, move, resize, delete or duplicate blocks; connect and reroute; group; block notes and canvas notes; tidy; empty inner pipelines; links to blocks elsewhere. All commands apply together as one new version. Every command also takes level ('root' default, or 'sub:<blockId>'). Commands: " + canvasCommandHelp,
+    {
+      pipeline: external_exports.string().max(100).optional(),
+      expectedVersion: external_exports.string().max(20).optional(),
+      commands: external_exports.array(external_exports.object({ type: external_exports.string().max(40), level: external_exports.string().max(120).optional() }).passthrough()).min(1).max(50),
+      ...workspaceArg
+    },
+    async (args) => {
+      const current = await workspace(args.workspace), pipelineId = pipelineOf(current, args.pipeline);
+      const result = await remote.call("edit_canvas", { projectId: current.state.projectId, pipelineId, ...args.expectedVersion ? { expectedVersion: args.expectedVersion } : {}, commands: args.commands });
+      const made = result.results.filter((item) => item.id).map((item) => `${item.type} \u2192 ${item.id}`);
+      return `Saved as ${result.version}.${made.length ? " New: " + made.join(", ") + "." : ""}`;
+    }
+  );
+  tool(
+    "pipelines",
+    "Manage the project's pipelines like the canvas list: list, rename, delete, revert to a version, or organize into groups (group, move, rename_group, ungroup, delete items).",
+    {
+      action: external_exports.enum(["list", "rename", "delete", "revert", "group", "move", "rename_group", "ungroup", "delete_items"]),
+      pipeline: external_exports.string().max(100).optional(),
+      title: external_exports.string().max(100).optional(),
+      version: external_exports.string().max(20).optional(),
+      ids: external_exports.array(external_exports.string().max(100)).max(100).optional(),
+      target: external_exports.string().max(100).nullable().optional().describe("Group to move into; null for the top level"),
+      ...workspaceArg
+    },
+    async (args) => {
+      const current = await workspace(args.workspace), projectId = current.state.projectId, pipelineId = args.pipeline;
+      const need = () => {
+        if (!pipelineId) throw Error("Name the pipeline");
+        return pipelineId;
+      };
+      const result = args.action === "list" ? await remote.call("list_pipelines", { projectId }) : args.action === "rename" ? await remote.call("rename_pipeline", { projectId, pipelineId: need(), title: args.title ?? "" }) : args.action === "delete" ? await remote.call("delete_pipeline", { projectId, pipelineId: need() }) : args.action === "revert" ? await remote.call("revert_pipeline", { projectId, pipelineId: need(), version: args.version ?? "" }) : await remote.call("organize_pipelines", {
+        projectId,
+        action: args.action === "delete_items" ? "delete" : args.action,
+        ids: args.ids ?? [],
+        ...args.target !== void 0 ? { target: args.target } : {},
+        ...args.title ? { title: args.title } : {}
+      });
+      return JSON.stringify(result);
+    }
+  );
+  tool(
+    "canvas_search",
+    "Find blocks and notes on the canvas, across all pipelines of this project, by words in their label, description, code reference or notes.",
+    { query: external_exports.string().min(1).max(200), ...workspaceArg },
+    async (args) => {
+      const current = await workspace(args.workspace);
+      const { results } = await remote.call("search_canvas", { projectId: current.state.projectId, query: args.query });
+      return results.length ? results.map((r) => `${r.kind === "note" ? "note " : ""}${r.id} "${r.label}" in pipeline ${r.pipelineId} (${r.pipelineTitle ?? ""}) at ${r.level}${r.snippet ? " \u2014 " + r.snippet : ""}`).join("\n") : "Nothing found.";
+    }
+  );
+  tool(
+    "map_inside",
+    "Open a block's inner level on the canvas, mapped by the server from the code behind it (blocks made by map, or with a code reference).",
+    { block: external_exports.string().min(1).max(100).describe("Block ID"), pipeline: external_exports.string().max(100).optional(), ...workspaceArg },
+    async (args) => {
+      const current = await workspace(args.workspace);
+      const result = await remote.call("map_inside", { projectId: current.state.projectId, pipelineId: pipelineOf(current, args.pipeline), nodeId: args.block });
+      return result.already ? "This block already has an inner level." : `Mapped inside as ${result.version}: ${(result.boxes ?? []).join(" \xB7 ")}`;
     }
   );
   return server;
@@ -42686,6 +42756,60 @@ function grepHint(graph, pattern) {
     graph.out[unit.index].length ? `  calls: ${graph.out[unit.index].slice(0, 6).map((edge) => graph.units[edge.to].qname).join(", ")}` : ""
   ].filter(Boolean).join("\n"))].join("\n");
 }
+var canvasCommandHelp = [
+  "addNode {label?, kind?: step|source|model|decision|store|sink, x?, y?}",
+  "updateNode {id, patch: {label?, kind?, desc?, ref?, color?}}",
+  "moveItems {ids, dx, dy}",
+  "resizeItem {id, width, height}",
+  "deleteItems {ids}",
+  "duplicateNodes {ids}",
+  "addEdge {from, to}",
+  "updateEdge {id, patch: {label}}",
+  "rerouteEdge {id, end: 'from'|'to', target}",
+  "addGroup {members}",
+  "ungroup {ids}",
+  "updateGroup {id, patch: {label}}",
+  "addBlockNote {nodeId, text}",
+  "updateBlockNote {nodeId, id, text}",
+  "deleteBlockNote {nodeId, id}",
+  "addNote {x, y, text}",
+  "updateNote {id, patch: {text?, status?: 'open'|'resolved'}}",
+  "addPointer {noteId, kind: 'node'|'edge'|'group', target}",
+  "removePointer {noteId, index}",
+  "relayout {}",
+  "ensureSubgraph {nodeId}",
+  "addLink {label, target: {node, level?, pipeline?}, from?, to?} (dashed stand-in for a block shown elsewhere)"
+].join("; ");
+function outline(graph, only) {
+  const levels = [["root", graph], ...Object.entries(graph.subgraphs ?? {})].filter(([key2]) => !only || key2 === only);
+  const node2 = (item) => `  ${item.id} "${item.label}" ${item.kind ?? "step"}${item.ref ? " @ " + item.ref : ""}${item.child ? " \u25B8 " + item.child : ""}${item.link ? " \u2192 links to " + [item.link.pipeline, item.link.level, item.link.node].filter(Boolean).join("/") : ""}${item.blockNotes?.length ? ` (${item.blockNotes.length} notes)` : ""}`;
+  const text = levels.map(([key2, level]) => [
+    `[${key2}]`,
+    ...(level.nodes ?? []).map(node2),
+    ...(level.edges ?? []).map((edge) => `  ${edge.id}: ${edge.from} \u2192 ${edge.to}${edge.label ? ' "' + edge.label + '"' : ""}`),
+    ...(level.groups ?? []).map((group) => `  group ${group.id} "${group.label}": ${group.members.join(", ")}`)
+  ].join("\n")).join("\n");
+  const notes = (graph.notes ?? []).map((note2) => `${note2.id} (${note2.level}) "${String(note2.text).slice(0, 60)}"`);
+  return text + (notes.length ? "\nNotes: " + notes.join("; ") : "");
+}
+function formatRequests(context) {
+  return [`Pipeline ${context.pipelineId} at ${context.version}. Canvas: ${context.canvasUrl}`, ...context.requests.map((request) => [
+    `Request ${request.id} (${request.type})${request.text ? ": " + request.text : ""}`,
+    ...request.blocks.map((block) => `  - ${block.label} [${block.id}]${block.code ? ` \u2192 ${block.code.name} at ${block.code.at}; calls ${block.code.calls.slice(0, 3).join("; ") || "nothing"}; called by ${block.code.calledBy.slice(0, 3).join("; ") || "nothing"}` : block.ref ? ` \u2192 ${block.ref}` : ""}`),
+    ...(request.brief?.notes ?? []).slice(0, 5).map((item) => `  note: ${item.text}`),
+    ...(request.brief?.blockNotes ?? []).slice(0, 5).map((item) => `  note on ${item.label}: ${item.text}`)
+  ].join("\n"))].join("\n");
+}
+async function pendingRequests(root) {
+  const remote = new Remote({ allowSignIn: false }), current = await new Workspace(root, remote).init();
+  if (!current.state.projectId) return { current, pipelines: [] };
+  const result = await Promise.race([
+    remote.call("get_pending_requests", { projectId: current.state.projectId }),
+    new Promise((_, failed) => setTimeout(() => failed(Error("slow")), 3e3))
+  ]);
+  return { current, pipelines: result.pipelines ?? [] };
+}
+var requestNote = "The developer sent these from the DeNest canvas. Handle them (ask in chat if one is unclear), then mark each done with the DeNest complete_request tool.";
 async function runHook(kind) {
   const input2 = await hookInput();
   const root = input2.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
@@ -42697,11 +42821,24 @@ async function runHook(kind) {
     await Promise.race([current.sync().catch(() => null), new Promise((done) => setTimeout(done, 8e3))]);
     const cached2 = current.graph ? { graph: current.graph, state: current.state } : await cachedGraph(workspaceId);
     if (cached2) context = overview(cached2.graph, cached2.state.canvasUrl);
+  } else if (kind === "prompt-requests") {
+    const { pipelines } = await pendingRequests(root).catch(() => ({ pipelines: [] }));
+    if (pipelines.length) context = [requestNote, ...pipelines.map(formatRequests)].join("\n\n");
+  } else if (kind === "stop-requests") {
+    const { current, pipelines } = await pendingRequests(root).catch(() => ({ pipelines: [] }));
+    const seen = new Set(current?.state.handedOver ?? []);
+    const fresh = pipelines.map((item) => ({ ...item, requests: item.requests.filter((request) => !seen.has(request.id)) })).filter((item) => item.requests.length);
+    if (!fresh.length) return;
+    current.state.handedOver = [...seen, ...fresh.flatMap((item) => item.requests.map((request) => request.id))].slice(-200);
+    await current.saveState();
+    process.stdout.write(JSON.stringify({ decision: "block", reason: [requestNote, ...fresh.map(formatRequests)].join("\n\n") }));
+    return;
   } else {
     const cached2 = await cachedGraph(workspaceId);
     if (cached2) context = grepHint(cached2.graph, input2.tool_input?.pattern ?? "");
   }
-  if (context) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: kind === "session-start" ? "SessionStart" : "PreToolUse", additionalContext: context } }));
+  const eventName = { "session-start": "SessionStart", "prompt-requests": "UserPromptSubmit" }[kind] ?? "PreToolUse";
+  if (context) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: eventName, additionalContext: context } }));
 }
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
@@ -42709,7 +42846,7 @@ async function main() {
     const index = rest.indexOf("--" + name);
     return index >= 0 ? rest[index + 1] : void 0;
   };
-  if (command === "session-start" || command === "grep-hint") {
+  if (["session-start", "grep-hint", "prompt-requests", "stop-requests"].includes(command)) {
     await runHook(command).catch(() => {
     });
     process.exit(0);
