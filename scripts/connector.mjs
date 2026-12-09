@@ -42546,7 +42546,14 @@ var Workspace = class {
     let synced = this.state.synced ?? {}, baseVersion = this.state.version ?? null, sent = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       const { upsert, remove } = factsDelta(facts, synced);
-      if (!upsert.length && !remove.length && this.state.projectId && baseVersion) break;
+      if (!upsert.length && !remove.length && this.state.projectId && baseVersion) {
+        if (baseVersion !== this.state.version) {
+          this.state.version = baseVersion;
+          this.state.synced = Object.fromEntries([...facts].map(([path, item]) => [path, item.hash]));
+          await this.saveState();
+        }
+        break;
+      }
       const chunks = packFacts(upsert);
       let result, conflict = false;
       for (let i = 0; i < Math.max(1, chunks.length); i++) {
