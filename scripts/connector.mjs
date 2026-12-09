@@ -41758,68 +41758,214 @@ import ast
 import json
 import sys
 
-tree = ast.parse(sys.stdin.buffer.read().decode('utf-8-sig'))
-symbols, calls, imports = [], [], {}
-for node in tree.body:
-    if isinstance(node, ast.ImportFrom):
-        for alias in node.names:
-            if alias.name != '*':
-                imports.setdefault(alias.asname or alias.name, []).append(
-                    '.' * node.level + (node.module + '.' if node.module else '') + alias.name)
-    elif isinstance(node, ast.Import):
-        for alias in node.names:
-            name = alias.asname or alias.name.split('.')[0]
-            imports.setdefault(name, []).append(alias.name if alias.asname else name)
+IDENTITY = {'to', 'cuda', 'cpu', 'eval', 'train', 'half', 'float', 'double', 'bfloat16', 'contiguous', 'requires_grad_', 'detach', 'clone'}
+CONTAINERS = {'ModuleList', 'Sequential', 'ModuleDict', 'list', 'tuple'}
 
-class Index(ast.NodeVisitor):
-    owner = None
+def index(source):
+    tree = ast.parse(source)
+    out = {'symbols': [], 'calls': [], 'imports': [], 'assigns': [], 'params': [], 'bases': [], 'registers': [], 'returns': []}
+    imported = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = '.' * node.level + (node.module or '')
+            for alias in node.names:
+                if alias.name != '*':
+                    target = 'py:' + module + '#' + alias.name
+                    imported.setdefault(alias.asname or alias.name, []).append(target)
+                    out['imports'].append([alias.asname or alias.name, target, node.lineno])
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split('.')[0]
+                target = 'py:' + (alias.name if alias.asname else local)
+                imported.setdefault(local, []).append(target)
+                out['imports'].append([local, target, node.lineno])
 
-    def symbol(self, node, kind):
-        previous = self.owner
-        self.owner = len(symbols)
-        symbols.append([node.name, kind, previous, node.lineno, node.end_lineno])
-        for statement in node.body:
-            self.visit(statement)
-        self.owner = previous
+    class Index(ast.NodeVisitor):
+        owner = None
+        selfname = None
+        params = frozenset()
 
-    def visit_FunctionDef(self, node):
-        self.symbol(node, 'function')
-
-    visit_AsyncFunctionDef = visit_FunctionDef
-
-    def visit_ClassDef(self, node):
-        self.symbol(node, 'class')
-
-    def visit_Call(self, node):
-        parts, target = [], node.func
-        while isinstance(target, ast.Attribute):
-            parts.append(target.attr)
-            target = target.value
-        if isinstance(target, ast.Name):
-            parts.append(target.id)
+        def target(self, expr):
+            parts = []
+            while True:
+                if isinstance(expr, ast.Attribute):
+                    parts.append(expr.attr); expr = expr.value
+                elif isinstance(expr, ast.Call) and parts:
+                    inner = self.target(expr.func)
+                    if inner is None:
+                        return None
+                    parts.reverse()
+                    return inner + '().' + '.'.join(parts)
+                else:
+                    break
+            if not isinstance(expr, ast.Name):
+                return None
+            parts.append(expr.id)
             parts.reverse()
-            candidates = imports.get(parts[0], [])
-            hint = '.'.join([candidates[0], *parts[1:]]) if len(candidates) == 1 else None
-            calls.append([self.owner, '.'.join(parts), hint, node.func.lineno, node.func.end_lineno])
-        self.generic_visit(node)
+            if parts[0] == self.selfname:
+                return '.'.join(['this', *parts[1:]])
+            found = imported.get(parts[0], [])
+            if len(found) == 1:
+                rest = '.'.join(parts[1:])
+                base = found[0]
+                if '#' in base:
+                    return base + ('.' + rest if rest else '')
+                return base + ('#' + rest if rest else '')
+            return '.'.join(parts)
 
-Index().visit(tree)
-print(json.dumps([symbols, calls]))
+        def spec(self, value):
+            if isinstance(value, ast.Call):
+                func = value.func
+                if isinstance(func, ast.Attribute) and func.attr in IDENTITY:
+                    return self.spec(func.value)
+                name = self.target(func)
+                if name is None:
+                    return '?'
+                last = name.replace('#', '.').split('.')[-1]
+                if last in CONTAINERS and value.args:
+                    return self.spec(value.args[0])
+                return 'call:' + name
+            if isinstance(value, (ast.List, ast.Tuple)) and value.elts:
+                return self.spec(value.elts[0])
+            if isinstance(value, (ast.ListComp, ast.GeneratorExp)):
+                return self.spec(value.elt)
+            if isinstance(value, ast.Name):
+                if value.id == self.selfname:
+                    return 'this'
+                return ('param:' if value.id in self.params else 'var:') + value.id
+            if isinstance(value, ast.Attribute):
+                name = self.target(value)
+                return 'member:' + name if name and '#' not in name else '?'
+            if isinstance(value, ast.Subscript):
+                return self.spec(value.value)
+            if isinstance(value, ast.IfExp):
+                return self.spec(value.body)
+            return '?'
+
+        def symbol(self, node, kind):
+            index = len(out['symbols'])
+            out['symbols'].append([node.name, kind, self.owner, node.lineno, node.end_lineno])
+            for decorator in node.decorator_list:
+                func = decorator.func if isinstance(decorator, ast.Call) else decorator
+                name = self.target(func) or ''
+                plain = name.replace('#', '.').split('.')
+                if len(plain) >= 2 and plain[-1].startswith('register'):
+                    out['registers'].append([index, plain[-2], node.lineno])
+            return index
+
+        def visit_FunctionDef(self, node):
+            inside_class = self.owner is not None and out['symbols'][self.owner][1] == 'class'
+            index = self.symbol(node, 'method' if inside_class else 'function')
+            names = [a.arg for a in [*node.args.posonlyargs, *node.args.args]]
+            selfname = names[0] if inside_class and names and not any(
+                isinstance(d, ast.Name) and d.id == 'staticmethod' for d in node.decorator_list) else None
+            params = [n for n in names if n != selfname]
+            if params:
+                out['params'].append([index, params, node.lineno])
+            saved = (self.owner, self.selfname, self.params)
+            self.owner, self.selfname, self.params = index, selfname, frozenset(params)
+            for statement in node.body:
+                self.visit(statement)
+            self.owner, self.selfname, self.params = saved
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, node):
+            index = self.symbol(node, 'class')
+            for base in node.bases:
+                name = self.target(base)
+                if name:
+                    out['bases'].append([index, name, node.lineno])
+            saved = (self.owner, self.selfname, self.params)
+            self.owner, self.selfname, self.params = index, None, frozenset()
+            for statement in node.body:
+                self.visit(statement)
+            self.owner, self.selfname, self.params = saved
+
+        def assign(self, target, value, line):
+            if isinstance(target, ast.Name):
+                name = target.id
+            elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == self.selfname:
+                name = 'this.' + target.attr
+            else:
+                return
+            kind = self.spec(value)
+            if kind != '?':
+                out['assigns'].append([self.owner, name, kind, line])
+
+        def visit_Assign(self, node):
+            for target in node.targets:
+                if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple) and len(target.elts) == len(node.value.elts):
+                    for t, v in zip(target.elts, node.value.elts):
+                        self.assign(t, v, node.lineno)
+                else:
+                    self.assign(target, node.value, node.lineno)
+            self.generic_visit(node)
+
+        def visit_AnnAssign(self, node):
+            if node.value is not None:
+                self.assign(node.target, node.value, node.lineno)
+            self.generic_visit(node)
+
+        def visit_For(self, node):
+            self.assign(node.target, node.iter, node.lineno)
+            self.generic_visit(node)
+
+        def visit_Return(self, node):
+            if node.value is not None and self.owner is not None:
+                kind = self.spec(node.value)
+                if kind != '?':
+                    out['returns'].append([self.owner, kind, node.lineno])
+            self.generic_visit(node)
+
+        def visit_Call(self, node):
+            name = self.target(node.func)
+            if name:
+                args = [self.spec(a) for a in node.args]
+                out['calls'].append([self.owner, name, args, node.func.lineno, node.func.end_lineno])
+            self.generic_visit(node)
+
+    Index().visit(tree)
+    return out
+
+sources = json.loads(sys.stdin.buffer.read().decode('utf-8'))
+results = []
+for source in sources:
+    try:
+        results.append(index(source))
+    except Exception as error:
+        results.append({'error': type(error).__name__})
+sys.stdout.write(json.dumps(results))
 `;
+var typedSpec = (value) => /^(?:call:|param:|var:|member:)/.test(value) || value === "this";
 var PythonAdapter = class extends StructureAdapter {
-  id = "python-ast-v1";
+  id = "python-ast-v2";
   executable;
+  prepared = /* @__PURE__ */ new Map();
   supports(path) {
     return /\.py$/i.test(path);
   }
-  extract({ text, artifactId }) {
-    let parsed;
+  // Runs the interpreter once for many files; extract() then uses the prepared result.
+  prepare(items) {
+    for (let start = 0; start < items.length; start += 150) {
+      const batch = items.slice(start, start + 150);
+      let results;
+      try {
+        results = this.run(batch.map((item) => item.text), 12e4);
+      } catch {
+        continue;
+      }
+      batch.forEach((item, i) => this.prepared.set(item.path, { text: item.text, result: results[i] }));
+    }
+  }
+  run(sources, timeout) {
     if (this.executable === null) throw Error("Python 3 is unavailable");
     const candidates = this.executable ? [this.executable] : process.platform === "win32" ? ["py", "python", "python3"] : ["python3", "python"];
+    let parsed;
     for (const executable of candidates) {
       const args = [...executable === "py" ? ["-3"] : [], "-I", "-S", "-c", pythonIndex];
-      parsed = spawnSync(executable, args, { input: Buffer.from(text), encoding: "utf8", timeout: 4e3, maxBuffer: 4e6, windowsHide: true });
-      if (parsed.status === 0 || parsed.stderr?.includes("SyntaxError")) {
+      parsed = spawnSync(executable, args, { input: Buffer.from(JSON.stringify(sources)), encoding: "utf8", timeout, maxBuffer: 256e6, windowsHide: true });
+      if (parsed.status === 0) {
         this.executable = executable;
         break;
       }
@@ -41827,17 +41973,40 @@ var PythonAdapter = class extends StructureAdapter {
     }
     if (parsed.error?.code === "ENOENT" && !this.executable) this.executable = null;
     if (parsed.status !== 0) throw Error("Python source could not be indexed");
-    const [symbols, calls] = JSON.parse(parsed.stdout), entities = [], occurrences = /* @__PURE__ */ new Map();
-    for (const [rawName, kind, owner, startLine, endLine] of symbols) {
+    return JSON.parse(parsed.stdout);
+  }
+  extract({ path, text, artifactId }) {
+    const ready = this.prepared.get(path);
+    const result = ready?.text === text ? ready.result : this.run([text], 8e3)[0];
+    this.prepared.delete(path);
+    if (result.error) throw Error("Python source could not be indexed");
+    const entities = [], relations = [], occurrences = /* @__PURE__ */ new Map();
+    for (const [rawName, kind, owner, startLine, endLine] of result.symbols) {
       const parentId = entities[owner]?.id ?? artifactId, name = rawName.slice(0, 240);
       const key2 = JSON.stringify([parentId, kind, name]), ordinal = occurrences.get(key2) ?? 0;
       occurrences.set(key2, ordinal + 1);
       entities.push({ id: stableId(key2, ordinal), kind, name, artifactId, parentId, range: { startLine, endLine }, tags: [], provenance: provenance2(this.id) });
     }
-    const relations = calls.map(([owner, name, hint, startLine, endLine], index) => {
-      const from = entities[owner]?.id ?? artifactId;
-      return { id: stableId(from, "call", index), kind: "calls", from, targetName: (hint ?? name).slice(0, 300), range: { startLine, endLine }, provenance: provenance2(this.id, "extracted", "unresolved") };
-    });
+    const ownerId = (owner) => entities[owner]?.id ?? artifactId;
+    const add = (kind, owner, targetName, line, extra) => {
+      if (typeof targetName !== "string" || !targetName || targetName.length > 300) return;
+      relations.push({
+        id: stableId(ownerId(owner), kind, relations.length),
+        kind,
+        from: ownerId(owner),
+        targetName,
+        ...extra !== void 0 ? { extra: String(extra).slice(0, 300) } : {},
+        range: { startLine: line, endLine: line },
+        provenance: provenance2(this.id, "extracted", "unresolved")
+      });
+    };
+    for (const [local, target, line] of result.imports) add("imports", null, target, line, local);
+    for (const [owner, name, args, line] of result.calls) add("calls", owner, name, line, args.some(typedSpec) ? args.map((a) => typedSpec(a) ? a : "?").join(",") : void 0);
+    for (const [owner, name, spec, line] of result.assigns) add("assign", owner, name, line, spec);
+    for (const [owner, params, line] of result.params) add("params", owner, params.join(","), line);
+    for (const [owner, base, line] of result.bases) add("extends", owner, base, line);
+    for (const [owner, registry2, line] of result.registers) add("registers", owner, registry2, line);
+    for (const [owner, spec, line] of result.returns) add("returns", owner, spec, line);
     return { entities, relations };
   }
 };
@@ -41996,7 +42165,7 @@ async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () 
 }
 
 // logic/facts.mjs
-var factsFormat = 4;
+var factsFormat = 5;
 var operationKinds = /* @__PURE__ */ new Set(["branch", "loop", "return", "await", "writes", "checks"]);
 var skippedKinds = /* @__PURE__ */ new Set(["artifact", "directory", "operation"]);
 function compactFile(meta3, { entities, relations }) {
@@ -42055,7 +42224,7 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
     } catch {
     }
   }
-  const started = performance.now(), files = /* @__PURE__ */ new Map(), warnings = [];
+  const started = performance.now(), files = /* @__PURE__ */ new Map(), warnings = [], pending = [];
   let read = 0;
   for (const path of await listFiles(root, { maxFiles })) {
     let info;
@@ -42082,7 +42251,12 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
       files.set(path, { ...cached2, size: info.size, mtimeMs: info.mtimeMs });
       continue;
     }
-    const adapter2 = registry2.find(path);
+    pending.push({ path, info, text, fileHash, adapter: registry2.find(path) });
+  }
+  for (const adapter2 of new Set(pending.map((item) => item.adapter).filter((item) => item?.prepare))) {
+    adapter2.prepare(pending.filter((item) => item.adapter === adapter2 && item.text.length / Math.max(1, item.text.split("\n").length) <= 400));
+  }
+  for (const { path, info, text, fileHash, adapter: adapter2 } of pending) {
     const meta3 = { path, hash: fileHash, lines: text.split("\n").length, lang: language(path) };
     let facts = { ...meta3, status: "uninterpreted" };
     const minified = text.length / Math.max(1, meta3.lines) > 400;
@@ -42512,7 +42686,7 @@ function serve({ root = process.env.DENEST_WORKSPACE ?? process.env.CLAUDE_PROJE
     if (!workspaces.has(key2)) workspaces.set(key2, new Workspace(key2, remote).init());
     return workspaces.get(key2);
   };
-  const server = new McpServer({ name: "denest", version: version2 }, { instructions: "DeNest holds a resolved map of this workspace code structure. For any question about how code works, where something is defined, who calls what, what runs when something happens, or what a change affects, call trace, find, callers, callees or impact first. They answer in one call with exact path:line locations, so open only the lines you need instead of grepping and reading whole files. Use map to draw a flow on the DeNest canvas for the developer." });
+  const server = new McpServer({ name: "denest", version: version2 }, { instructions: "DeNest holds a resolved map of this workspace code structure. For any question about how code works, where something is defined, who calls what, what runs when something happens, or what a change affects, call trace, find, callers, callees or impact first. They answer in one call with exact path:line locations, so open only the lines you need instead of grepping and reading whole files. Use map to draw a flow on the DeNest canvas for the developer. Maps come only from map and Map Inside: never draw or complete a map yourself with canvas_edit. If a map misses parts, tell the developer what DeNest could not see (the map reply lists it), or map again with an intent that names the function or file to start from." });
   const text = (value) => ({ content: [{ type: "text", text: value }] });
   const tool = (name, description, schema, run) => server.registerTool(name, { description, inputSchema: schema }, async (args) => {
     try {
@@ -42554,7 +42728,10 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
         `${result.summary}${result.applied ? "" : " Saved as a proposal to review."}`,
         `Open: ${result.canvasUrl}`,
         `Top level: ${result.boxes.slice(0, 12).join(" \xB7 ")}`,
-        `${synced.sent} changed files synced; ${((performance.now() - started) / 1e3).toFixed(1)} s.${result.naming === "pending" ? " Plain-language names arrive on the canvas in a few seconds." : ""}`
+        `${synced.sent} changed files synced; ${((performance.now() - started) / 1e3).toFixed(1)} s.${result.naming === "pending" ? " Plain-language names arrive on the canvas in a few seconds." : ""}`,
+        ...result.alternatives?.length ? [`Other starting points DeNest considered (map again naming one if this is not the flow you meant): ${result.alternatives.join("; ")}`] : [],
+        ...result.notSeen ? [`What DeNest could not see: ${result.notSeen}`] : [],
+        ...result.rule ? [result.rule] : []
       ].join("\n");
     }
   );
@@ -42620,7 +42797,7 @@ ${outline(graph, args.level)}`;
   );
   tool(
     "canvas_edit",
-    "Change a canvas pipeline with the same actions the developer has: add, edit, move, resize, delete or duplicate blocks; connect and reroute; group; block notes and canvas notes; tidy; empty inner pipelines; links to blocks elsewhere. All commands apply together as one new version. Every command also takes level ('root' default, or 'sub:<blockId>'). Commands: " + canvasCommandHelp,
+    "For edits the developer asks for, not for drawing maps (maps come from map; at most 3 new blocks per edit, and blocks you add are marked as yours). Change a canvas pipeline with the same actions the developer has: add, edit, move, resize, delete or duplicate blocks; connect and reroute; group; block notes and canvas notes; tidy; empty inner pipelines; links to blocks elsewhere. All commands apply together as one new version. Every command also takes level ('root' default, or 'sub:<blockId>'). Commands: " + canvasCommandHelp,
     {
       pipeline: external_exports.string().max(100).optional(),
       expectedVersion: external_exports.string().max(20).optional(),
