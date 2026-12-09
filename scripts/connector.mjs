@@ -41386,6 +41386,15 @@ var JavaScriptAdapter = class {
     const entities = [], relations = [], symbols = /* @__PURE__ */ new Map(), occurrences = /* @__PURE__ */ new Map(), imports = /* @__PURE__ */ new Map(), bindings = /* @__PURE__ */ new Map();
     const topFunctions = /* @__PURE__ */ new Set(), topClasses = /* @__PURE__ */ new Set(), writes = /* @__PURE__ */ new Set(), paramsOf = /* @__PURE__ */ new Map(), routeVars = /* @__PURE__ */ new Map();
     let dynamicScope = false;
+    const plainIn = /* @__PURE__ */ new Map(), otherIn = /* @__PURE__ */ new Map();
+    const bind = (table, scope, name) => {
+      if (!table.has(scope)) table.set(scope, /* @__PURE__ */ new Set());
+      table.get(scope).add(name);
+    };
+    const loaded = (init) => {
+      const value = init?.type === "AwaitExpression" ? init.argument : init;
+      return value?.type === "ImportExpression" || value?.type === "CallExpression" && key(value.callee) === "require";
+    };
     for (const statement of tree.body) {
       const declaration = statement.type.startsWith("Export") ? statement.declaration : statement;
       if (declaration?.type === "FunctionDeclaration" && declaration.id) topFunctions.add(declaration.id.name);
@@ -41462,8 +41471,21 @@ var JavaScriptAdapter = class {
       if (value?.type === "ObjectExpression") return "{" + value.properties.filter((item) => item.type === "Property" && !item.computed && key(item.key)).map((item) => [key(item.key), spec(item.value, ownerId)]).filter(([, value2]) => value2 !== "?" && value2 !== "{}").map(([name, value2]) => name + "=" + value2).join("|") + "}";
       return "?";
     };
+    const typed = (value) => /^(?:new:|param:|var:|member:)/.test(value) || value === "this";
     const entered = (node2, id, kind, owner) => {
-      if (callable(node2)) paramsOf.set(id, node2.params.map(paramName));
+      if (callable(node2)) {
+        const params = node2.params.map(paramName);
+        paramsOf.set(id, params);
+        for (const param of node2.params) {
+          if (param.type === "Identifier") bind(plainIn, id, param.name);
+          else {
+            const names = /* @__PURE__ */ new Set();
+            bindingNames(param, names);
+            for (const name of names) bind(otherIn, id, name);
+          }
+        }
+        if (params.length) addRelation("params", id, node2, { targetName: params.join(",") });
+      }
       if (kind === "class" && node2.superClass) {
         const parts = memberParts(node2.superClass);
         if (parts.length) addRelation("extends", id, node2.superClass, { targetName: parts.length === 1 ? encode3(parts[0]) : parts.join(".") });
@@ -41481,8 +41503,7 @@ var JavaScriptAdapter = class {
         addSymbol(node2.init, node2.id.name, kind, owner.id);
       }
       if ((node2.type === "MethodDefinition" || node2.type === "Property" || node2.type === "PropertyDefinition") && !node2.computed && key(node2.key) && callable(node2.value)) {
-        const id = addSymbol(node2.value, node2.key.name, node2.type === "Property" ? "function" : "method", owner.id);
-        if (node2.kind === "constructor") addRelation("params", id, node2, { targetName: node2.value.params.map(paramName).join(",") || "-" });
+        addSymbol(node2.value, node2.key.name, node2.type === "Property" ? "function" : "method", owner.id);
       }
       if (node2.type === "AssignmentExpression" && callable(node2.right) && !symbols.has(node2.right)) {
         const chain = memberChain(node2.left);
@@ -41491,9 +41512,21 @@ var JavaScriptAdapter = class {
       if (node2.type === "AssignmentExpression" && node2.operator === "=") {
         const parts = memberParts(node2.left);
         if (parts.length === 2 && parts[0] === "this" && !callable(node2.right)) addRelation("assign", owner.id, node2, { targetName: "this." + parts[1], extra: spec(node2.right, owner.id) });
+        else if (parts.length === 2 && !callable(node2.right)) {
+          const value = spec(node2.right, owner.id);
+          if (typed(value)) addRelation("assign", owner.id, node2, { targetName: parts.join("."), extra: value });
+        }
       }
       if (node2.type === "PropertyDefinition" && !node2.computed && key(node2.key) && node2.value && !callable(node2.value)) {
         addRelation("assign", owner.id, node2, { targetName: "this." + node2.key.name, extra: spec(node2.value, owner.id) });
+      }
+      if (node2.type === "VariableDeclarator") {
+        if (node2.id.type === "Identifier" && !loaded(node2.init)) bind(plainIn, owner.id, node2.id.name);
+        else {
+          const names = /* @__PURE__ */ new Set();
+          bindingNames(node2.id, names);
+          for (const name of names) bind(otherIn, owner.id, name);
+        }
       }
       if (node2.type === "VariableDeclarator" && key(node2.id) && ["NewExpression", "ObjectExpression"].includes(node2.init?.type)) {
         const value = spec(node2.init, owner.id);
@@ -41582,7 +41615,8 @@ var JavaScriptAdapter = class {
         } else if (!dynamicScope && !tail.length && topFunctions.has(first) && !writes.has(first) && bindings.get(first) === 1) {
           targetName = "#" + first;
         }
-        addRelation("calls", owner.id, node2.callee, { targetName });
+        const args = node2.arguments.map((item) => callable(item) || item?.type === "ObjectExpression" ? "?" : spec(item, owner.id));
+        addRelation("calls", owner.id, node2.callee, { targetName, ...args.some(typed) ? { extra: args.map((item) => typed(item) ? item : "?").join(",") } : {} });
         const callbacks = [];
         for (const argument of node2.arguments) {
           if (callable(argument)) {
@@ -41610,6 +41644,17 @@ var JavaScriptAdapter = class {
       }
       return owner;
     }, { id: artifactId, classId: null });
+    const parentOf = new Map(entities.map((entity) => [entity.id, entity.parentId]));
+    for (const relation of relations) {
+      if (relation.kind !== "calls" || !/^[A-Za-z_$][\w$]*$/.test(relation.targetName ?? "")) continue;
+      for (let scope = relation.from; scope; scope = scope === artifactId ? null : parentOf.get(scope) ?? artifactId) {
+        if (otherIn.get(scope)?.has(relation.targetName)) break;
+        if (plainIn.get(scope)?.has(relation.targetName) && !(scope === artifactId && topFunctions.has(relation.targetName))) {
+          relation.targetName = "local:" + relation.targetName;
+          break;
+        }
+      }
+    }
     const top = new Map(entities.filter((entity) => entity.parentId === artifactId).map((entity) => [entity.name, entity.id]));
     for (const relation of relations) {
       if (relation.kind !== "calls" || !relation.targetName.startsWith("#")) continue;
@@ -41951,7 +41996,7 @@ async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () 
 }
 
 // logic/facts.mjs
-var factsFormat = 3;
+var factsFormat = 4;
 var operationKinds = /* @__PURE__ */ new Set(["branch", "loop", "return", "await", "writes", "checks"]);
 var skippedKinds = /* @__PURE__ */ new Set(["artifact", "directory", "operation"]);
 function compactFile(meta3, { entities, relations }) {
