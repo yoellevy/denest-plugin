@@ -41369,6 +41369,136 @@ function paramName(param) {
   if (param?.type === "ObjectPattern") return "{" + param.properties.map((item) => item.type === "RestElement" ? "..." : key(item.key) ?? "?").join("|") + "}";
   return "?";
 }
+var laterCall = /^(?:requestAnimationFrame|setTimeout|setInterval|setImmediate|queueMicrotask|.*\.addEventListener|.*\.then|.*\.catch|.*\.finally|.*\.on|.*\.once)$/;
+var eachCall = /\.(?:forEach|map|filter|some|every|reduce|reduceRight|flatMap|find|findIndex|findLast|sort)$/;
+function shapeNames(expr) {
+  const found = [];
+  const walk = (node2) => {
+    if (!node2 || typeof node2 !== "object" || callable(node2)) return;
+    if (node2.type === "CallExpression") {
+      if (node2.callee.type === "MemberExpression") walk(node2.callee.object);
+      node2.arguments.forEach(walk);
+      return;
+    }
+    if (node2.type === "Identifier" || node2.type === "MemberExpression") {
+      const name = memberParts(node2).join(".");
+      if (name && name !== "this") {
+        if (!found.some((item) => item === name || item.startsWith(name + "."))) {
+          for (let i = found.length - 1; i >= 0; i--) if (name.startsWith(found[i] + ".")) found.splice(i, 1);
+          found.push(name);
+        }
+        return;
+      }
+    }
+    for (const value of Object.values(node2)) Array.isArray(value) ? value.forEach(walk) : value?.type && walk(value);
+  };
+  walk(expr);
+  return found.slice(0, 3);
+}
+function functionShapes(symbols, callRel) {
+  const expr = (node2, inCallback) => {
+    const items = [];
+    const visit3 = (current) => {
+      if (!current || typeof current !== "object" || callable(current)) return;
+      if (current.type === "ConditionalExpression" || current.type === "LogicalExpression" && current.operator !== "??") {
+        const head = expr(current.test ?? current.left, inCallback);
+        const arms = current.type === "ConditionalExpression" ? [expr(current.consequent, inCallback), expr(current.alternate, inCallback)] : [expr(current.right, inCallback), []];
+        items.push(...head);
+        if (arms.some((arm) => arm.length)) items.push(["if", shapeNames(current.test ?? current.left), arms, ["if", "else"]]);
+        return;
+      }
+      if (current.type === "CallExpression" || current.type === "NewExpression") {
+        const name = memberChain(current.callee).join("."), callbacks = current.arguments.filter(callable);
+        if (name === "Promise.all" || name === "Promise.allSettled") {
+          const together = (current.arguments[0]?.elements ?? []).flatMap((item) => expr(item, inCallback));
+          if (together.length) items.push(["par", together]);
+          return;
+        }
+        if (current.callee.type === "MemberExpression") visit3(current.callee.object);
+        if (laterCall.test(name)) {
+          const handler = current.arguments.find((item) => item.type === "Identifier" || item.type === "MemberExpression");
+          items.push(["later", name.split(".").at(-1), handler ? memberParts(handler).join(".") || null : null]);
+          return;
+        }
+        for (const argument of current.arguments) if (!callable(argument)) visit3(argument);
+        const id = callRel.get(current);
+        if (eachCall.test(name) && callbacks.length) {
+          const body = callbacks.flatMap((fn) => fnBody(fn));
+          if (body.length) items.push(["loop", "each", [memberChain(current.callee).slice(0, -1).join(".")].filter(Boolean), body]);
+          return;
+        }
+        if (callbacks.length) {
+          const body = callbacks.flatMap((fn) => fnBody(fn));
+          items.push(id ? ["cb", id, body] : ["cb", -1, body]);
+          return;
+        }
+        if (id) items.push(id);
+        return;
+      }
+      for (const value of Object.values(current)) Array.isArray(value) ? value.forEach(visit3) : value?.type && visit3(value);
+    };
+    visit3(node2);
+    return items;
+  };
+  const fnBody = (fn) => fn.body.type === "BlockStatement" ? block(fn.body.body, true) : expr(fn.body, true);
+  const block = (list, inCallback) => list.flatMap((item) => statement(item, inCallback));
+  const statement = (node2, inCallback) => {
+    switch (node2.type) {
+      case "IfStatement": {
+        const head = [], arms = [], labels = [], names = [];
+        let cursor = node2, first = true;
+        while (cursor?.type === "IfStatement") {
+          head.push(...expr(cursor.test, inCallback));
+          names.push(...shapeNames(cursor.test).filter((name) => !names.includes(name)));
+          arms.push(cursor.consequent.type === "BlockStatement" ? block(cursor.consequent.body, inCallback) : statement(cursor.consequent, inCallback));
+          labels.push(first ? "if" : "elif");
+          first = false;
+          cursor = cursor.alternate;
+        }
+        arms.push(cursor ? statement(cursor, inCallback) : []);
+        labels.push("else");
+        return [...head, ...arms.some((arm) => arm.length) ? [["if", names.slice(0, 3), arms, labels]] : []];
+      }
+      case "SwitchStatement": {
+        const arms = node2.cases.map((item) => block(item.consequent, inCallback));
+        return [...expr(node2.discriminant, inCallback), ...arms.some((arm) => arm.length) ? [["if", shapeNames(node2.discriminant), arms, node2.cases.map(() => "case")]] : []];
+      }
+      case "ForStatement":
+      case "ForOfStatement":
+      case "ForInStatement":
+      case "WhileStatement":
+      case "DoWhileStatement": {
+        const head = node2.type === "ForOfStatement" || node2.type === "ForInStatement" ? expr(node2.right, inCallback) : node2.type === "ForStatement" ? expr(node2.init, inCallback) : [];
+        const body = [...node2.test ? expr(node2.test, inCallback) : [], ...statement(node2.body, inCallback)];
+        return [...head, ...body.length ? [["loop", /While/.test(node2.type) ? "while" : "for", shapeNames(node2.right ?? node2.test).slice(0, node2.right ? 1 : 3), body]] : []];
+      }
+      case "TryStatement": {
+        const body = block(node2.block.body, inCallback), handler = node2.handler ? block(node2.handler.body.body, inCallback) : [];
+        return [...handler.length ? [["try", body, [handler]]] : body, ...node2.finalizer ? block(node2.finalizer.body, inCallback) : []];
+      }
+      case "ReturnStatement":
+        return [...expr(node2.argument, inCallback), ...inCallback ? [] : [["ret"]]];
+      case "ThrowStatement":
+        return [...expr(node2.argument, inCallback), ...inCallback ? [] : [["raise"]]];
+      case "BlockStatement":
+        return block(node2.body, inCallback);
+      case "LabeledStatement":
+        return statement(node2.body, inCallback);
+      case "FunctionDeclaration":
+      case "ClassDeclaration":
+        return [];
+      default:
+        return expr(node2, inCallback);
+    }
+  };
+  const shapes = /* @__PURE__ */ new Map();
+  for (const [node2, { id, kind }] of symbols) {
+    if (kind === "class" || !callable(node2)) continue;
+    const shape = node2.body.type === "BlockStatement" ? block(node2.body.body, false) : expr(node2.body, false);
+    if (shape.length) shapes.set(id, shape);
+  }
+  return shapes;
+}
 var JavaScriptAdapter = class {
   id = adapter;
   supports(path) {
@@ -41383,7 +41513,7 @@ var JavaScriptAdapter = class {
       if (!/\.c?js$/i.test(path) || !(error62 instanceof SyntaxError)) throw error62;
       tree = import_acorn.default.parse(text, { ...options, sourceType: "script" });
     }
-    const entities = [], relations = [], symbols = /* @__PURE__ */ new Map(), occurrences = /* @__PURE__ */ new Map(), imports = /* @__PURE__ */ new Map(), bindings = /* @__PURE__ */ new Map();
+    const entities = [], relations = [], symbols = /* @__PURE__ */ new Map(), callRel = /* @__PURE__ */ new Map(), occurrences = /* @__PURE__ */ new Map(), imports = /* @__PURE__ */ new Map(), bindings = /* @__PURE__ */ new Map();
     const topFunctions = /* @__PURE__ */ new Set(), topClasses = /* @__PURE__ */ new Set(), writes = /* @__PURE__ */ new Set(), paramsOf = /* @__PURE__ */ new Map(), routeVars = /* @__PURE__ */ new Map();
     let dynamicScope = false;
     const plainIn = /* @__PURE__ */ new Map(), otherIn = /* @__PURE__ */ new Map();
@@ -41534,6 +41664,7 @@ var JavaScriptAdapter = class {
       }
       if (node2.type === "NewExpression" && key(node2.callee)) {
         addRelation("new", owner.id, node2.callee, { targetName: encode3(node2.callee.name), extra: node2.arguments.map((item) => spec(item, owner.id)).join(",") });
+        callRel.set(node2, relations.at(-1).id);
       }
       if (node2.type === "VariableDeclarator" && key(node2.id) && node2.init?.type === "CallExpression" && node2.init.callee.type === "MemberExpression" && node2.init.callee.object.regex && ["exec", "test", "match"].includes(key(node2.init.callee.property)) && pathMember(node2.init.arguments[0])) {
         const pattern = routeFromRegex(node2.init.callee.object.regex.pattern);
@@ -41617,6 +41748,7 @@ var JavaScriptAdapter = class {
         }
         const args = node2.arguments.map((item) => callable(item) || item?.type === "ObjectExpression" ? "?" : spec(item, owner.id));
         addRelation("calls", owner.id, node2.callee, { targetName, ...args.some(typed) ? { extra: args.map((item) => typed(item) ? item : "?").join(",") } : {} });
+        callRel.set(node2, relations.at(-1).id);
         const callbacks = [];
         for (const argument of node2.arguments) {
           if (callable(argument)) {
@@ -41678,7 +41810,7 @@ var JavaScriptAdapter = class {
         if (to && name) addRelation("exports", artifactId, specifier, { targetName: name, to });
       }
     }
-    return { entities, relations };
+    return { entities, relations, shapes: functionShapes(symbols, callRel) };
   }
 };
 
@@ -41763,7 +41895,8 @@ CONTAINERS = {'ModuleList', 'Sequential', 'ModuleDict', 'list', 'tuple'}
 
 def index(source):
     tree = ast.parse(source)
-    out = {'symbols': [], 'calls': [], 'imports': [], 'assigns': [], 'params': [], 'bases': [], 'registers': [], 'returns': []}
+    out = {'symbols': [], 'calls': [], 'imports': [], 'assigns': [], 'params': [], 'bases': [], 'registers': [], 'returns': [], 'shapes': []}
+    call_index, functions = {}, []
     imported = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -41856,6 +41989,7 @@ def index(source):
         def visit_FunctionDef(self, node):
             inside_class = self.owner is not None and out['symbols'][self.owner][1] == 'class'
             index = self.symbol(node, 'method' if inside_class else 'function')
+            functions.append((index, node))
             names = [a.arg for a in [*node.args.posonlyargs, *node.args.args]]
             selfname = names[0] if inside_class and names and not any(
                 isinstance(d, ast.Name) and d.id == 'staticmethod' for d in node.decorator_list) else None
@@ -41922,10 +42056,116 @@ def index(source):
             name = self.target(node.func)
             if name:
                 args = [self.spec(a) for a in node.args]
+                call_index[id(node)] = len(out['calls'])
                 out['calls'].append([self.owner, name, args, node.func.lineno, node.func.end_lineno])
             self.generic_visit(node)
 
     Index().visit(tree)
+
+    # The shape of each function: its calls in the order they run, with branches, loops, returns and error paths.
+    # Names only. Lambdas and nested functions run later, so they are not part of the caller's steps.
+    def names_of(expr):
+        # What a branch tests or a loop goes over: its values, not the functions wrapped around them (tqdm(enumerate(x)) -> x).
+        found, callees = [], set()
+        for node in (ast.walk(expr) if expr is not None else []):
+            if isinstance(node, ast.Call):
+                callees.add(id(node.func))
+        for node in (ast.walk(expr) if expr is not None else []):
+            if id(node) in callees:
+                continue
+            if isinstance(node, (ast.Attribute, ast.Name)):
+                parts, cur = [], node
+                while isinstance(cur, ast.Attribute):
+                    parts.append(cur.attr); cur = cur.value
+                if isinstance(cur, ast.Name):
+                    parts.append(cur.id)
+                    name = '.'.join(reversed(parts))
+                    if not any(f == name or f.startswith(name + '.') for f in found):
+                        found = [f for f in found if not name.startswith(f + '.')] + [name]
+        return found[:3]
+
+    def expr_items(expr):
+        items = []
+
+        def visit(node):
+            if isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                return
+            if isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp)):
+                inner = []
+                for child in ast.iter_child_nodes(node):
+                    inner.extend(expr_items(child))
+                if inner:
+                    items.append(['loop', 'each', names_of(node.generators[0].iter), inner])
+                return
+            if isinstance(node, ast.Call):
+                func = node.func
+                short = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+                if short == 'gather':
+                    together = []
+                    for arg in node.args:
+                        together.extend(expr_items(arg))
+                    if together:
+                        items.append(['par', together])
+                    return
+                for child in ast.iter_child_nodes(node):
+                    visit(child)
+                if id(node) in call_index:
+                    items.append(call_index[id(node)])
+                return
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+
+        if expr is not None:
+            visit(expr)
+        return items
+
+    def block(body):
+        items = []
+        for statement in body:
+            items.extend(step(statement))
+        return items
+
+    def step(node):
+        if isinstance(node, ast.If):
+            head, test, arms, labels = expr_items(node.test), names_of(node.test), [block(node.body)], ['if']
+            rest = node.orelse
+            while len(rest) == 1 and isinstance(rest[0], ast.If):
+                head += expr_items(rest[0].test)
+                test += [n for n in names_of(rest[0].test) if n not in test]
+                arms.append(block(rest[0].body)); labels.append('elif')
+                rest = rest[0].orelse
+            arms.append(block(rest)); labels.append('else')
+            return head + ([['if', test[:3], arms, labels]] if any(arms) else [])
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            body = block(node.body)
+            return expr_items(node.iter) + ([['loop', 'for', names_of(node.iter)[:1], body]] if body else [])
+        if isinstance(node, ast.While):
+            body = expr_items(node.test) + block(node.body)
+            return [['loop', 'while', names_of(node.test), body]] if body else []
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            head = []
+            for item in node.items:
+                head += expr_items(item.context_expr)
+            return head + block(node.body)
+        if isinstance(node, ast.Try) or type(node).__name__ == 'TryStar':
+            body, handlers, final = block(node.body) + block(node.orelse), [block(h.body) for h in node.handlers], block(node.finalbody)
+            handlers = [h for h in handlers if h]
+            return ([['try', body, handlers]] if handlers else body) + final
+        if isinstance(node, ast.Return):
+            return expr_items(node.value) + [['ret']]
+        if isinstance(node, ast.Raise):
+            return expr_items(node.exc) + [['raise']]
+        if type(node).__name__ == 'Match':
+            arms = [block(case.body) for case in node.cases]
+            return expr_items(node.subject) + ([['if', names_of(node.subject), arms, ['case'] * len(arms)]] if any(arms) else [])
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return []
+        return expr_items(node)
+
+    for index, node in functions:
+        shape = block(node.body)
+        if shape:
+            out['shapes'].append([index, shape])
     return out
 
 sources = json.loads(sys.stdin.buffer.read().decode('utf-8'))
@@ -41937,6 +42177,31 @@ for source in sources:
         results.append({'error': type(error).__name__})
 sys.stdout.write(json.dumps(results))
 `;
+function shapeIds(items, call) {
+  const seq = (list) => (list ?? []).flatMap((item) => {
+    if (typeof item === "number" || typeof item === "string") {
+      const id = call(item);
+      return id === void 0 || id === null ? [] : [id];
+    }
+    switch (item[0]) {
+      case "if":
+        return [["if", item[1], item[2].map(seq), item[3]]];
+      case "loop":
+        return [["loop", item[1], item[2], seq(item[3])]];
+      case "try":
+        return [["try", seq(item[1]), item[2].map(seq)]];
+      case "par":
+        return [["par", seq(item[1])]];
+      case "cb": {
+        const id = call(item[1]);
+        return [["cb", id ?? -1, seq(item[2])]];
+      }
+      default:
+        return [item];
+    }
+  });
+  return seq(items);
+}
 var typedSpec = (value) => /^(?:call:|param:|var:|member:)/.test(value) || value === "this";
 var PythonAdapter = class extends StructureAdapter {
   id = "python-ast-v2";
@@ -41999,15 +42264,18 @@ var PythonAdapter = class extends StructureAdapter {
         range: { startLine: line, endLine: line },
         provenance: provenance2(this.id, "extracted", "unresolved")
       });
+      return relations.at(-1).id;
     };
     for (const [local, target, line] of result.imports) add("imports", null, target, line, local);
-    for (const [owner, name, args, line] of result.calls) add("calls", owner, name, line, args.some(typedSpec) ? args.map((a) => typedSpec(a) ? a : "?").join(",") : void 0);
+    const callIds = result.calls.map(([owner, name, args, line]) => add("calls", owner, name, line, args.some(typedSpec) ? args.map((a) => typedSpec(a) ? a : "?").join(",") : void 0));
     for (const [owner, name, spec, line] of result.assigns) add("assign", owner, name, line, spec);
     for (const [owner, params, line] of result.params) add("params", owner, params.join(","), line);
     for (const [owner, base, line] of result.bases) add("extends", owner, base, line);
     for (const [owner, registry2, line] of result.registers) add("registers", owner, registry2, line);
     for (const [owner, spec, line] of result.returns) add("returns", owner, spec, line);
-    return { entities, relations };
+    const shapes = /* @__PURE__ */ new Map();
+    for (const [owner, shape] of result.shapes ?? []) if (entities[owner]) shapes.set(entities[owner].id, shapeIds(shape, (index) => callIds[index]));
+    return { entities, relations, shapes };
   }
 };
 var GDScriptAdapter = class extends StructureAdapter {
@@ -42165,10 +42433,10 @@ async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () 
 }
 
 // logic/facts.mjs
-var factsFormat = 5;
+var factsFormat = 7;
 var operationKinds = /* @__PURE__ */ new Set(["branch", "loop", "return", "await", "writes", "checks"]);
 var skippedKinds = /* @__PURE__ */ new Set(["artifact", "directory", "operation"]);
-function compactFile(meta3, { entities, relations }) {
+function compactFile(meta3, { entities, relations, shapes }) {
   const byId = new Map(entities.map((entity) => [entity.id, entity]));
   const index = /* @__PURE__ */ new Map(), symbols = [];
   for (const entity of entities) {
@@ -42182,7 +42450,7 @@ function compactFile(meta3, { entities, relations }) {
     return entity ? index.get(entity.id) : -1;
   };
   for (const entity of entities) if (index.has(entity.id)) symbols[index.get(entity.id)][2] = owner(entity.parentId);
-  const refs = [];
+  const refs = [], refOf = /* @__PURE__ */ new Map();
   for (const relation of relations) {
     const from = owner(relation.from), line = relation.range?.startLine ?? 0;
     if (relation.kind === "contains") continue;
@@ -42207,9 +42475,16 @@ function compactFile(meta3, { entities, relations }) {
     if (target === null) continue;
     const ref = [relation.kind, from, target, line];
     if (relation.extra !== void 0) ref.push(relation.extra);
+    refOf.set(relation.id, refs.length);
     refs.push(ref);
   }
-  return { ...meta3, symbols, refs };
+  const shaped = {};
+  for (const [entityId, shape] of shapes ?? []) {
+    if (!index.has(entityId)) continue;
+    const tree = shapeIds(shape, (id) => refOf.get(id));
+    if (tree.length) shaped[index.get(entityId)] = tree;
+  }
+  return { ...meta3, symbols, refs, ...Object.keys(shaped).length ? { shapes: shaped } : {} };
 }
 function language(path) {
   const extension = extname(path).slice(1).toLowerCase();
@@ -42734,7 +43009,8 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
       return [
         `${result.summary}${result.applied ? "" : " Saved as a proposal to review."}`,
         `Open: ${result.canvasUrl}`,
-        `Top level: ${result.boxes.slice(0, 12).join(" \xB7 ")}`,
+        ...result.flow?.length ? ["What happens, in order (Flow layer):", ...result.flow.map((line) => "  " + line)] : [],
+        `${result.flow?.length ? "Who calls whom (Calls layer), top level" : "Top level"}: ${result.boxes.slice(0, 12).join(" \xB7 ")}`,
         `${synced.sent} changed files synced; ${((performance.now() - started) / 1e3).toFixed(1)} s.${result.naming === "pending" ? " Plain-language names arrive on the canvas in a few seconds." : ""}`,
         ...result.alternatives?.length ? [`Other starting points DeNest considered (map again naming one if this is not the flow you meant): ${result.alternatives.join("; ")}`] : [],
         ...result.notSeen ? [`What DeNest could not see: ${result.notSeen}`] : [],
@@ -42793,13 +43069,20 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
   );
   tool(
     "canvas_read",
-    "Read a canvas pipeline as an outline: blocks (ID, label, kind, code reference), connections and inner levels, with its current version.",
-    { pipeline: external_exports.string().max(100).optional(), level: external_exports.string().max(120).optional().describe("'root' or 'sub:<blockId>'; all levels when omitted"), ...workspaceArg },
+    "Read a canvas pipeline as an outline, one layer at a time: Flow (default: steps in order, either/or forks, loops, phases) or Calls (blocks with IDs, kinds, code references and connections; use these IDs with canvas_edit). Inner levels are included unless you name one.",
+    {
+      pipeline: external_exports.string().max(100).optional(),
+      level: external_exports.string().max(120).optional().describe("'root' or 'sub:<blockId>'; all levels when omitted"),
+      layer: external_exports.enum(["flow", "calls"]).optional().describe("flow (default) or calls"),
+      ...workspaceArg
+    },
     async (args) => {
       const current = await workspace(args.workspace), pipelineId = pipelineOf(current, args.pipeline);
       const { meta: meta3, graph } = await remote.call("get_pipeline", { projectId: current.state.projectId, pipelineId });
-      return `Pipeline ${pipelineId} "${meta3.title}" at ${meta3.currentVersion}
-${outline(graph, args.level)}`;
+      const layer = args.layer ?? "flow", hasFlow = [graph, ...Object.values(graph.subgraphs ?? {})].some((item) => item.layers?.flow);
+      const useFlow = layer === "flow" && hasFlow;
+      return `Pipeline ${pipelineId} "${meta3.title}" at ${meta3.currentVersion}, ${useFlow ? "Flow layer" : "Calls layer"}
+${useFlow ? flowText(graph, args.level) : outline(graph, args.level)}`;
     }
   );
   tool(
@@ -42975,6 +43258,18 @@ function outline(graph, only) {
   ].join("\n")).join("\n");
   const notes = (graph.notes ?? []).map((note2) => `${note2.id} (${note2.level}) "${String(note2.text).slice(0, 60)}"`);
   return text + (notes.length ? "\nNotes: " + notes.join("; ") : "");
+}
+function flowText(graph, only) {
+  const levels = [["root", graph], ...Object.entries(graph.subgraphs ?? {})].filter(([key2, level]) => (!only || key2 === only) && level.layers?.flow);
+  return levels.map(([key2, level]) => {
+    const flow = level.layers.flow, label = (id) => flow.nodes.find((n) => n.id === id)?.label ?? id;
+    const frames = /* @__PURE__ */ new Map();
+    for (const group of flow.groups ?? []) for (const id of group.members) frames.set(id, [...frames.get(id) ?? [], group.kind === "phase" ? "[" + group.label + "]" : group.label]);
+    return [`[${key2}]`, ...flow.nodes.map((node2) => {
+      const next = flow.edges.filter((e) => e.from === node2.id).map((e) => (e.label && e.label !== "starts" ? e.label + " \u2192 " : "\u2192 ") + label(e.to));
+      return `  ${node2.id} ${node2.kind === "decision" ? "\u25C6 " : ""}${node2.label}${node2.uncertain ? " (not certain)" : ""}${node2.child ? " \u25B8 " + node2.child : ""}${frames.has(node2.id) ? "  in " + frames.get(node2.id).join(" / ") : ""}${next.length ? "   " + next.join(", ") : ""}`;
+    })].join("\n");
+  }).join("\n");
 }
 function formatRequests(context) {
   return [`Pipeline ${context.pipelineId} at ${context.version}. Canvas: ${context.canvasUrl}`, ...context.requests.map((request) => [

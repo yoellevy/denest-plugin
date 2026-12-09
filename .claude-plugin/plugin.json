@@ -1,6 +1,6 @@
 {
   "name": "denest",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Map your codebase on the DeNest canvas and let your coding agent look up structure instead of reading files. Code stays on your machine.",
   "author": {
     "name": "DeNest"
