@@ -41395,7 +41395,139 @@ function shapeNames(expr) {
   walk(expr);
   return found.slice(0, 3);
 }
+var skipKeys = /* @__PURE__ */ new Set(["type", "start", "end", "loc", "range"]);
+var children = (node2) => Object.entries(node2).filter(([k]) => !skipKeys.has(k)).flatMap(([, v]) => Array.isArray(v) ? v.filter((x) => x?.type) : v?.type ? [v] : []);
+function patternNames(pattern, found = []) {
+  if (!pattern) return found;
+  if (pattern.type === "Identifier") {
+    if (!found.includes(pattern.name)) found.push(pattern.name);
+  } else if (pattern.type === "ObjectPattern") pattern.properties.forEach((p) => patternNames(p.type === "RestElement" ? p.argument : p.value, found));
+  else if (pattern.type === "ArrayPattern") pattern.elements.forEach((e) => patternNames(e, found));
+  else if (pattern.type === "AssignmentPattern") patternNames(pattern.left, found);
+  else if (pattern.type === "RestElement") patternNames(pattern.argument, found);
+  return found;
+}
+function dataFlow(fnNode, callRel) {
+  const locals = /* @__PURE__ */ new Set();
+  const collect = (node2) => {
+    if (callable(node2)) node2.params.forEach((p) => patternNames(p).forEach((n) => locals.add(n)));
+    if (node2.type === "VariableDeclarator") patternNames(node2.id).forEach((n) => locals.add(n));
+    if (node2.type === "FunctionDeclaration" && node2 !== fnNode && node2.id) locals.add(node2.id.name);
+    if (node2.type === "CatchClause" && node2.param) patternNames(node2.param).forEach((n) => locals.add(n));
+    children(node2).forEach(collect);
+  };
+  collect(fnNode);
+  const dname = (node2) => {
+    if (node2?.type === "Identifier") return locals.has(node2.name) ? node2.name : null;
+    if (node2?.type === "MemberExpression") {
+      let base = node2;
+      const parts = [];
+      while (base.type === "MemberExpression") {
+        parts.push(!base.computed ? key(base.property) : base.property.type === "Literal" && typeof base.property.value === "string" && /^[a-z][a-z0-9_]{0,39}$/i.test(base.property.value) ? base.property.value : null);
+        base = base.object;
+      }
+      const first = parts.at(-1);
+      if (base.type === "ThisExpression") return first ? "this." + first : null;
+      if (base.type === "Identifier" && locals.has(base.name)) return first ? base.name + "." + first : base.name;
+    }
+    return null;
+  };
+  const direct = (node2, names, calls) => {
+    if (!node2 || callable(node2)) return;
+    if ((node2.type === "CallExpression" || node2.type === "NewExpression") && callRel.get(node2)) {
+      if (!calls.includes(callRel.get(node2))) calls.push(callRel.get(node2));
+      return;
+    }
+    if (node2.type === "Identifier" || node2.type === "MemberExpression") {
+      const name = dname(node2);
+      if (name) {
+        if (!names.includes(name)) names.push(name);
+        if (node2.type === "MemberExpression" && node2.computed) direct(node2.property, names, calls);
+        return;
+      }
+      if (node2.type === "MemberExpression") {
+        direct(node2.object, names, calls);
+        if (node2.computed) direct(node2.property, names, calls);
+      }
+      return;
+    }
+    if (node2.type === "Property") {
+      if (node2.computed) direct(node2.key, names, calls);
+      direct(node2.value, names, calls);
+      return;
+    }
+    children(node2).forEach((child) => direct(child, names, calls));
+  };
+  const readsOf = (node2) => {
+    const names = [], calls = [];
+    direct(node2, names, calls);
+    return [...names, ...calls.map((c) => "@" + c)].slice(0, 10);
+  };
+  const io = /* @__PURE__ */ new Map();
+  const visit3 = (node2) => {
+    if ((node2.type === "CallExpression" || node2.type === "NewExpression") && callRel.get(node2)) {
+      const names = [], calls = [];
+      for (const arg of node2.arguments) direct(arg, names, calls);
+      if (node2.callee.type === "MemberExpression") direct(node2.callee.object, names, calls);
+      io.set(callRel.get(node2), [[...names, ...calls.map((c) => "@" + c)].slice(0, 10), ["@" + callRel.get(node2)]]);
+    }
+    children(node2).forEach(visit3);
+  };
+  visit3(fnNode.body);
+  const unwrap = (node2) => node2?.type === "AwaitExpression" ? node2.argument : node2;
+  const theCall = (node2) => {
+    node2 = unwrap(node2);
+    return node2?.type === "CallExpression" || node2?.type === "NewExpression" ? callRel.get(node2) ?? null : null;
+  };
+  const writesInto = (value, writes) => {
+    if (!value || !writes.length) return [];
+    const call = theCall(value), all = /^Promise\.all(?:Settled)?$/.test(memberChain(unwrap(value).callee ?? {}).join("."));
+    if (call && io.has(call) && !all) {
+      io.get(call)[1] = writes.slice(0, 6);
+      return [];
+    }
+    const reads = all ? readsOf(unwrap(value).arguments[0]) : readsOf(value);
+    return reads.length ? [["op", reads, writes.slice(0, 6)]] : [];
+  };
+  const targets = (node2) => node2?.type === "Identifier" || node2?.type?.endsWith("Pattern") ? patternNames(node2).filter((n) => locals.has(n)) : [dname(node2)].filter(Boolean);
+  const data = (node2) => {
+    if (node2.type === "VariableDeclaration") return node2.declarations.flatMap((d) => writesInto(d.init, targets(d.id)));
+    if (node2.type !== "ExpressionStatement") return [];
+    const e = node2.expression;
+    if (e.type === "AssignmentExpression") {
+      const w = targets(e.left);
+      if (e.operator === "=") return writesInto(e.right, w);
+      return w.length ? [["op", [...w, ...readsOf(e.right)].slice(0, 10), w]] : [];
+    }
+    const call = theCall(e);
+    if (call && io.has(call)) {
+      const callee = unwrap(e).callee, changed = callee.type === "MemberExpression" ? dname(callee.object) : null;
+      io.get(call)[1] = changed ? ["~" + changed] : [];
+    }
+    return [];
+  };
+  const forEach = (node2) => writesInto(node2.right, targets(node2.left.type === "VariableDeclaration" ? node2.left.declarations[0].id : node2.left));
+  const withIo = (items) => items.flatMap((item) => {
+    if (typeof item === "string") return io.has(item) ? [item, ["io", item, ...io.get(item)]] : [item];
+    switch (item[0]) {
+      case "if":
+        return [["if", item[1], item[2].map(withIo), item[3]]];
+      case "loop":
+        return [["loop", item[1], item[2], withIo(item[3])]];
+      case "try":
+        return [["try", withIo(item[1]), item[2].map(withIo)]];
+      case "par":
+        return [["par", withIo(item[1])]];
+      case "cb":
+        return [["cb", item[1], withIo(item[2])], ...io.has(item[1]) ? [["io", item[1], ...io.get(item[1])]] : []];
+      default:
+        return [item];
+    }
+  });
+  return { data, forEach, readsOf, withIo };
+}
 function functionShapes(symbols, callRel) {
+  let flow = null;
   const expr = (node2, inCallback) => {
     const items = [];
     const visit3 = (current) => {
@@ -41442,7 +41574,8 @@ function functionShapes(symbols, callRel) {
   };
   const fnBody = (fn) => fn.body.type === "BlockStatement" ? block(fn.body.body, true) : expr(fn.body, true);
   const block = (list, inCallback) => list.flatMap((item) => statement(item, inCallback));
-  const statement = (node2, inCallback) => {
+  const statement = (node2, inCallback) => [...plainStatement(node2, inCallback), ...flow.data(node2)];
+  const plainStatement = (node2, inCallback) => {
     switch (node2.type) {
       case "IfStatement": {
         const head = [], arms = [], labels = [], names = [];
@@ -41470,6 +41603,7 @@ function functionShapes(symbols, callRel) {
       case "DoWhileStatement": {
         const head = node2.type === "ForOfStatement" || node2.type === "ForInStatement" ? expr(node2.right, inCallback) : node2.type === "ForStatement" ? expr(node2.init, inCallback) : [];
         const body = [...node2.test ? expr(node2.test, inCallback) : [], ...statement(node2.body, inCallback)];
+        if (body.length && (node2.type === "ForOfStatement" || node2.type === "ForInStatement")) body.unshift(...flow.forEach(node2));
         return [...head, ...body.length ? [["loop", /While/.test(node2.type) ? "while" : "for", shapeNames(node2.right ?? node2.test).slice(0, node2.right ? 1 : 3), body]] : []];
       }
       case "TryStatement": {
@@ -41477,7 +41611,7 @@ function functionShapes(symbols, callRel) {
         return [...handler.length ? [["try", body, [handler]]] : body, ...node2.finalizer ? block(node2.finalizer.body, inCallback) : []];
       }
       case "ReturnStatement":
-        return [...expr(node2.argument, inCallback), ...inCallback ? [] : [["ret"]]];
+        return [...expr(node2.argument, inCallback), ...inCallback ? [] : [node2.argument ? ["ret", flow.readsOf(node2.argument)] : ["ret"]]];
       case "ThrowStatement":
         return [...expr(node2.argument, inCallback), ...inCallback ? [] : [["raise"]]];
       case "BlockStatement":
@@ -41494,8 +41628,10 @@ function functionShapes(symbols, callRel) {
   const shapes = /* @__PURE__ */ new Map();
   for (const [node2, { id, kind }] of symbols) {
     if (kind === "class" || !callable(node2)) continue;
-    const shape = node2.body.type === "BlockStatement" ? block(node2.body.body, false) : expr(node2.body, false);
-    if (shape.length) shapes.set(id, shape);
+    flow = dataFlow(node2, callRel);
+    const inline = node2.body.type === "BlockStatement" ? null : expr(node2.body, false);
+    const shape = inline ? inline.length ? [...inline, ["ret", flow.readsOf(node2.body)]] : [] : block(node2.body.body, false);
+    if (shape.length) shapes.set(id, flow.withIo(shape));
   }
   return shapes;
 }
@@ -41989,10 +42125,10 @@ def index(source):
         def visit_FunctionDef(self, node):
             inside_class = self.owner is not None and out['symbols'][self.owner][1] == 'class'
             index = self.symbol(node, 'method' if inside_class else 'function')
-            functions.append((index, node))
             names = [a.arg for a in [*node.args.posonlyargs, *node.args.args]]
             selfname = names[0] if inside_class and names and not any(
                 isinstance(d, ast.Name) and d.id == 'staticmethod' for d in node.decorator_list) else None
+            functions.append((index, node, selfname))
             params = [n for n in names if n != selfname]
             if params:
                 out['params'].append([index, params, node.lineno])
@@ -42119,6 +42255,115 @@ def index(source):
             visit(expr)
         return items
 
+    # Data: for each call, the names it reads and writes (locals, self.attr, a local's snake_case key). Names only.
+    # '@N' is the result of call N used by another call or step; '~x' means the call changes x in place.
+    ctx = {'locals': frozenset(), 'self': None, 'io': {}}
+
+    def dname(node):
+        if isinstance(node, ast.Name):
+            return node.id if node.id in ctx['locals'] else None
+        if isinstance(node, ast.Attribute):
+            base, parts = node, []
+            while isinstance(base, ast.Attribute):
+                parts.append(base.attr); base = base.value
+            if isinstance(base, ast.Name):
+                if base.id == ctx['self']:
+                    return 'self.' + parts[-1]
+                return base.id + '.' + parts[-1] if base.id in ctx['locals'] else None
+            return None
+        if isinstance(node, ast.Subscript):
+            base, key = dname(node.value), node.slice
+            if base and isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value.isidentifier() and key.value.islower() and len(key.value) <= 40:
+                return base + '.' + key.value
+            return base
+        return None
+
+    def direct(expr, names, calls):
+        # What an expression reads itself, and the calls whose results it uses (not what those calls read).
+        if expr is None or isinstance(expr, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return
+        if isinstance(expr, ast.Call) and id(expr) in call_index:
+            if call_index[id(expr)] not in calls:
+                calls.append(call_index[id(expr)])
+            return
+        if isinstance(getattr(expr, 'ctx', None), ast.Store):
+            return
+        if isinstance(expr, (ast.Name, ast.Attribute, ast.Subscript)):
+            name = dname(expr)
+            if name:
+                if name not in names:
+                    names.append(name)
+                if isinstance(expr, ast.Subscript):
+                    direct(expr.slice, names, calls)
+                return
+        for child in ast.iter_child_nodes(expr):
+            direct(child, names, calls)
+
+    def reads_of(expr):
+        names, calls = [], []
+        direct(expr, names, calls)
+        return (names + ['@' + str(c) for c in calls])[:10]
+
+    def calls_io(node):
+        # Every call reads its arguments and the object it is called on; by default its result goes to its user.
+        stack = [node]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and cur is not node:
+                continue
+            if isinstance(cur, ast.Call) and id(cur) in call_index:
+                names, calls = [], []
+                for part in [*cur.args, *[k.value for k in cur.keywords]]:
+                    direct(part, names, calls)
+                if isinstance(cur.func, ast.Attribute):
+                    direct(cur.func.value, names, calls)
+                ctx['io'][call_index[id(cur)]] = [(names + ['@' + str(c) for c in calls])[:10], ['@' + str(call_index[id(cur)])]]
+            stack.extend(ast.iter_child_nodes(cur))
+
+    def targets_of(target, found):
+        if isinstance(target, (ast.Tuple, ast.List)):
+            for element in target.elts:
+                targets_of(element, found)
+        elif isinstance(target, ast.Starred):
+            targets_of(target.value, found)
+        else:
+            name = dname(target)
+            if name and name not in found:
+                found.append(name)
+        return found
+
+    def the_call(expr):
+        expr = expr.value if isinstance(expr, ast.Await) else expr
+        return call_index.get(id(expr)) if isinstance(expr, ast.Call) else None
+
+    def writes_into(value, writes):
+        # The value's call writes the targets itself; anything more (math, several calls) is one 'op' step.
+        if value is None or not writes:
+            return []
+        call = the_call(value)
+        if call is not None and call in ctx['io']:
+            ctx['io'][call][1] = writes[:6]
+            return []
+        reads = reads_of(value)
+        return [['op', reads, writes[:6]]] if reads else []
+
+    def data(node):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            writes = []
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                targets_of(target, writes)
+            return writes_into(node.value, writes)
+        if isinstance(node, ast.AugAssign):
+            writes = targets_of(node.target, [])
+            return [['op', (writes + reads_of(node.value))[:10], writes[:6]]] if writes else []
+        if isinstance(node, ast.Expr):
+            call = the_call(node.value)
+            if call is not None and call in ctx['io']:
+                func = (node.value.value if isinstance(node.value, ast.Await) else node.value).func
+                changed = dname(func.value) if isinstance(func, ast.Attribute) else None
+                ctx['io'][call][1] = ['~' + changed] if changed else []
+        return []
+
     def block(body):
         items = []
         for statement in body:
@@ -42126,6 +42371,9 @@ def index(source):
         return items
 
     def step(node):
+        return [*plain_step(node), *data(node)]
+
+    def plain_step(node):
         if isinstance(node, ast.If):
             head, test, arms, labels = expr_items(node.test), names_of(node.test), [block(node.body)], ['if']
             rest = node.orelse
@@ -42138,7 +42386,8 @@ def index(source):
             return head + ([['if', test[:3], arms, labels]] if any(arms) else [])
         if isinstance(node, (ast.For, ast.AsyncFor)):
             body = block(node.body)
-            return expr_items(node.iter) + ([['loop', 'for', names_of(node.iter)[:1], body]] if body else [])
+            each = writes_into(node.iter, targets_of(node.target, [])) if body else []
+            return expr_items(node.iter) + ([['loop', 'for', names_of(node.iter)[:1], each + body]] if body else [])
         if isinstance(node, ast.While):
             body = expr_items(node.test) + block(node.body)
             return [['loop', 'while', names_of(node.test), body]] if body else []
@@ -42146,13 +42395,15 @@ def index(source):
             head = []
             for item in node.items:
                 head += expr_items(item.context_expr)
+                if item.optional_vars is not None:
+                    head += writes_into(item.context_expr, targets_of(item.optional_vars, []))
             return head + block(node.body)
         if isinstance(node, ast.Try) or type(node).__name__ == 'TryStar':
             body, handlers, final = block(node.body) + block(node.orelse), [block(h.body) for h in node.handlers], block(node.finalbody)
             handlers = [h for h in handlers if h]
             return ([['try', body, handlers]] if handlers else body) + final
         if isinstance(node, ast.Return):
-            return expr_items(node.value) + [['ret']]
+            return expr_items(node.value) + [['ret', reads_of(node.value)] if node.value is not None else ['ret']]
         if isinstance(node, ast.Raise):
             return expr_items(node.exc) + [['raise']]
         if type(node).__name__ == 'Match':
@@ -42162,10 +42413,42 @@ def index(source):
             return []
         return expr_items(node)
 
-    for index, node in functions:
+    def with_io(items):
+        # Each call number is followed by its data: ['io', call, reads, writes].
+        result = []
+        for item in items:
+            if isinstance(item, int):
+                result.append(item)
+                if item in ctx['io']:
+                    result.append(['io', item, *ctx['io'][item]])
+            elif item[0] == 'if':
+                result.append(['if', item[1], [with_io(arm) for arm in item[2]], item[3]])
+            elif item[0] == 'loop':
+                result.append(['loop', item[1], item[2], with_io(item[3])])
+            elif item[0] == 'try':
+                result.append(['try', with_io(item[1]), [with_io(arm) for arm in item[2]]])
+            elif item[0] == 'par':
+                result.append(['par', with_io(item[1])])
+            else:
+                result.append(item)
+        return result
+
+    for index, node, selfname in functions:
+        args = node.args
+        names = {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]}
+        names.update(a.arg for a in [args.vararg, args.kwarg] if a)
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                names.add(sub.id)
+            elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub is not node:
+                names.add(sub.name)
+        names.discard(selfname)
+        ctx['locals'], ctx['self'], ctx['io'] = frozenset(names), selfname, {}
+        for statement in node.body:
+            calls_io(statement)
         shape = block(node.body)
         if shape:
-            out['shapes'].append([index, shape])
+            out['shapes'].append([index, with_io(shape)])
     return out
 
 sources = json.loads(sys.stdin.buffer.read().decode('utf-8'))
@@ -42177,7 +42460,13 @@ for source in sources:
         results.append({'error': type(error).__name__})
 sys.stdout.write(json.dumps(results))
 `;
-function shapeIds(items, call) {
+function shapeIds(items, call, key2 = (value) => value) {
+  const data = (list) => (Array.isArray(list) ? list : []).flatMap((name) => {
+    if (typeof name !== "string") return [];
+    if (!name.startsWith("@")) return [name];
+    const id = call(key2(name.slice(1)));
+    return id === void 0 || id === null ? [] : ["@" + id];
+  });
   const seq = (list) => (list ?? []).flatMap((item) => {
     if (typeof item === "number" || typeof item === "string") {
       const id = call(item);
@@ -42196,6 +42485,14 @@ function shapeIds(items, call) {
         const id = call(item[1]);
         return [["cb", id ?? -1, seq(item[2])]];
       }
+      case "io": {
+        const id = call(item[1]);
+        return [["io", id ?? -1, data(item[2]), data(item[3])]];
+      }
+      case "op":
+        return [["op", data(item[1]), data(item[2])]];
+      case "ret":
+        return [item.length > 1 ? ["ret", data(item[1])] : ["ret"]];
       default:
         return [item];
     }
@@ -42274,7 +42571,7 @@ var PythonAdapter = class extends StructureAdapter {
     for (const [owner, registry2, line] of result.registers) add("registers", owner, registry2, line);
     for (const [owner, spec, line] of result.returns) add("returns", owner, spec, line);
     const shapes = /* @__PURE__ */ new Map();
-    for (const [owner, shape] of result.shapes ?? []) if (entities[owner]) shapes.set(entities[owner].id, shapeIds(shape, (index) => callIds[index]));
+    for (const [owner, shape] of result.shapes ?? []) if (entities[owner]) shapes.set(entities[owner].id, shapeIds(shape, (index) => callIds[index], Number));
     return { entities, relations, shapes };
   }
 };
@@ -42433,7 +42730,7 @@ async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () 
 }
 
 // logic/facts.mjs
-var factsFormat = 7;
+var factsFormat = 8;
 var operationKinds = /* @__PURE__ */ new Set(["branch", "loop", "return", "await", "writes", "checks"]);
 var skippedKinds = /* @__PURE__ */ new Set(["artifact", "directory", "operation"]);
 function compactFile(meta3, { entities, relations, shapes }) {
@@ -43009,8 +43306,8 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
       return [
         `${result.summary}${result.applied ? "" : " Saved as a proposal to review."}`,
         `Open: ${result.canvasUrl}`,
-        ...result.flow?.length ? ["What happens, in order (Flow layer):", ...result.flow.map((line) => "  " + line)] : [],
-        `${result.flow?.length ? "Who calls whom (Calls layer), top level" : "Top level"}: ${result.boxes.slice(0, 12).join(" \xB7 ")}`,
+        ...result.logic?.length ? ["The steps and the data between them (Logic layer, top level; \u25B8 opens an inside, read it with canvas_read):", ...result.logic.slice(0, 30).map((line) => "  " + line)] : result.flow?.length ? ["What happens, in order (Flow layer):", ...result.flow.map((line) => "  " + line)] : [],
+        ...result.logic?.length ? [] : [`${result.flow?.length ? "Who calls whom (Calls layer), top level" : "Top level"}: ${result.boxes.slice(0, 12).join(" \xB7 ")}`],
         `${synced.sent} changed files synced; ${((performance.now() - started) / 1e3).toFixed(1)} s.${result.naming === "pending" ? " Plain-language names arrive on the canvas in a few seconds." : ""}`,
         ...result.alternatives?.length ? [`Other starting points DeNest considered (map again naming one if this is not the flow you meant): ${result.alternatives.join("; ")}`] : [],
         ...result.notSeen ? [`What DeNest could not see: ${result.notSeen}`] : [],
@@ -43069,20 +43366,22 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
   );
   tool(
     "canvas_read",
-    "Read a canvas pipeline as an outline, one layer at a time: Flow (default: steps in order, either/or forks, loops, phases) or Calls (blocks with IDs, kinds, code references and connections; use these IDs with canvas_edit). Inner levels are included unless you name one.",
+    "Read a canvas pipeline as an outline, one layer at a time: Logic (default: each block with the data it takes in and gives out, and from/to which block; loops, stored state, ends), Flow (steps in order, forks, phases) or Calls (blocks with IDs, kinds, code references and connections; use these IDs with canvas_edit). Inner levels are included unless you name one.",
     {
       pipeline: external_exports.string().max(100).optional(),
       level: external_exports.string().max(120).optional().describe("'root' or 'sub:<blockId>'; all levels when omitted"),
-      layer: external_exports.enum(["flow", "calls"]).optional().describe("flow (default) or calls"),
+      layer: external_exports.enum(["logic", "flow", "calls"]).optional().describe("logic (default), flow or calls"),
       ...workspaceArg
     },
     async (args) => {
       const current = await workspace(args.workspace), pipelineId = pipelineOf(current, args.pipeline);
       const { meta: meta3, graph } = await remote.call("get_pipeline", { projectId: current.state.projectId, pipelineId });
-      const layer = args.layer ?? "flow", hasFlow = [graph, ...Object.values(graph.subgraphs ?? {})].some((item) => item.layers?.flow);
-      const useFlow = layer === "flow" && hasFlow;
-      return `Pipeline ${pipelineId} "${meta3.title}" at ${meta3.currentVersion}, ${useFlow ? "Flow layer" : "Calls layer"}
-${useFlow ? flowText(graph, args.level) : outline(graph, args.level)}`;
+      const has = (name) => [graph, ...Object.values(graph.subgraphs ?? {})].some((item) => item.layers?.[name]);
+      const layer = args.layer ?? (has("logic") ? "logic" : "flow");
+      const shown = layer === "logic" && has("logic") ? "logic" : layer !== "calls" && has("flow") ? "flow" : "calls";
+      const text2 = shown === "logic" ? logicText(graph, args.level) : shown === "flow" ? flowText(graph, args.level) : outline(graph, args.level);
+      return `Pipeline ${pipelineId} "${meta3.title}" at ${meta3.currentVersion}, ${{ logic: "Logic", flow: "Flow", calls: "Calls" }[shown]} layer
+${text2}`;
     }
   );
   tool(
@@ -43245,7 +43544,8 @@ var canvasCommandHelp = [
   "removePointer {noteId, index}",
   "relayout {}",
   "ensureSubgraph {nodeId}",
-  "addLink {label, target: {node, level?, pipeline?}, from?, to?} (dashed stand-in for a block shown elsewhere)"
+  "addLink {label, target: {node, level?, pipeline?}, from?, to?} (dashed stand-in for a block shown elsewhere)",
+  "styleLayerNode {layer: 'logic', id, style: {shape?: 'box', bg?: '#rrggbb', fg?: '#rrggbb'}} (a Logic block's look; {} resets it)"
 ].join("; ");
 function outline(graph, only) {
   const levels = [["root", graph], ...Object.entries(graph.subgraphs ?? {})].filter(([key2]) => !only || key2 === only);
@@ -43258,6 +43558,22 @@ function outline(graph, only) {
   ].join("\n")).join("\n");
   const notes = (graph.notes ?? []).map((note2) => `${note2.id} (${note2.level}) "${String(note2.text).slice(0, 60)}"`);
   return text + (notes.length ? "\nNotes: " + notes.join("; ") : "");
+}
+function logicText(graph, only) {
+  const levels = [["root", graph], ...Object.entries(graph.subgraphs ?? {})].filter(([key2, level]) => (!only || key2 === only) && level.layers?.logic);
+  return levels.map(([key2, level]) => {
+    const logic = level.layers.logic, name = (id) => logic.nodes.find((n) => n.id === id)?.label ?? id;
+    const frames = /* @__PURE__ */ new Map();
+    for (const group of logic.groups ?? []) for (const id of group.members) frames.set(id, [...frames.get(id) ?? [], group.label]);
+    const order = [...logic.nodes].sort((a, b) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
+    return [`[${key2}]${logic.notShown?.length ? " (not drawn: " + logic.notShown.slice(0, 8).join(", ") + ")" : ""}`, ...order.map((n) => {
+      const ins = logic.edges.filter((e) => e.to === n.id && e.from !== n.id).map((e) => `${e.label || "\xB7"} \u2190 ${name(e.from)}`);
+      const outs = logic.edges.filter((e) => e.from === n.id && e.to !== n.id).map((e) => `${e.label || (e.kind === "fail" ? "fails" : "\xB7")} \u2192 ${name(e.to)}`);
+      const around = logic.edges.filter((e) => e.from === n.id && e.to === n.id).map((e) => e.label);
+      const kind = { input: "in", portal: n.portal === "in" ? "from one level up" : "to one level up", result: "result", error: "error end", region: "part", library: "library", component: "object call", store: "stored" }[n.kind];
+      return `  ${n.id} ${n.label}${kind ? ` (${kind})` : ""}${n.child ? " \u25B8 " + n.child : ""}${n.when ? ` [${n.when}]` : ""}${n.ref ? " @ " + n.ref : ""}${frames.has(n.id) ? ` {${frames.get(n.id).join(" / ")}}` : ""}${ins.length ? " | in: " + ins.join("; ") : ""}${outs.length ? " | out: " + outs.join("; ") : ""}${around.length ? " | goes around again: " + around.join(", ") : ""}`;
+    })].join("\n");
+  }).join("\n");
 }
 function flowText(graph, only) {
   const levels = [["root", graph], ...Object.entries(graph.subgraphs ?? {})].filter(([key2, level]) => (!only || key2 === only) && level.layers?.flow);
