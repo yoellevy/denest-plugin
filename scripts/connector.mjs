@@ -43545,7 +43545,9 @@ var canvasCommandHelp = [
   "relayout {}",
   "ensureSubgraph {nodeId}",
   "addLink {label, target: {node, level?, pipeline?}, from?, to?} (dashed stand-in for a block shown elsewhere)",
-  "styleLayerNode {layer: 'logic', id, style: {shape?: 'box', bg?: '#rrggbb', fg?: '#rrggbb'}} (a Logic block's look; {} resets it)"
+  "styleLayerNode {layer: 'logic', id, style: {shape?: 'box', bg?: '#rrggbb', fg?: '#rrggbb'}} (a Logic block's look; {} resets it)",
+  "styleLayerEdge {layer: 'logic', id, style: {color?: '#rrggbb', line?: 'solid'|'dashed'|'dotted'}} (a Logic arrow's look; {} resets it)",
+  "moveLayerNodes {layer: 'logic', ids, dx, dy} (where Logic blocks sit; their arrows re-route)"
 ].join("; ");
 function outline(graph, only) {
   const levels = [["root", graph], ...Object.entries(graph.subgraphs ?? {})].filter(([key2]) => !only || key2 === only);
@@ -43570,7 +43572,7 @@ function logicText(graph, only) {
       const ins = logic.edges.filter((e) => e.to === n.id && e.from !== n.id).map((e) => `${e.label || "\xB7"} \u2190 ${name(e.from)}`);
       const outs = logic.edges.filter((e) => e.from === n.id && e.to !== n.id).map((e) => `${e.label || (e.kind === "fail" ? "fails" : "\xB7")} \u2192 ${name(e.to)}`);
       const around = logic.edges.filter((e) => e.from === n.id && e.to === n.id).map((e) => e.label);
-      const kind = { input: "in", portal: n.portal === "in" ? "from one level up" : "to one level up", result: "result", error: "error end", region: "part", library: "library", component: "object call", store: "stored" }[n.kind];
+      const kind = n.by === "user" ? "developer's sketch" : n.removed ? "marked to remove" : { input: "in", portal: n.portal === "in" ? "from one level up" : "to one level up", result: "result", error: "error end", region: "part", library: "library", component: "object call", store: "stored" }[n.kind];
       return `  ${n.id} ${n.label}${kind ? ` (${kind})` : ""}${n.child ? " \u25B8 " + n.child : ""}${n.when ? ` [${n.when}]` : ""}${n.ref ? " @ " + n.ref : ""}${frames.has(n.id) ? ` {${frames.get(n.id).join(" / ")}}` : ""}${ins.length ? " | in: " + ins.join("; ") : ""}${outs.length ? " | out: " + outs.join("; ") : ""}${around.length ? " | goes around again: " + around.join(", ") : ""}`;
     })].join("\n");
   }).join("\n");
@@ -43587,10 +43589,21 @@ function flowText(graph, only) {
     })].join("\n");
   }).join("\n");
 }
+function sketchLines(sketch) {
+  if (!sketch) return [];
+  const data = (value) => value ? `"${value}"` : "data";
+  return [
+    ...(sketch.added ?? []).map((item) => `  sketch: add a step "${item.label}"${item.desc ? ` (${item.desc})` : ""}${item.takes?.length ? " taking " + item.takes.map((t) => `${data(t.data)} from ${t.from}`).join(", ") : ""}${item.gives?.length ? " and giving " + item.gives.map((g) => `${data(g.data)} to ${g.to}`).join(", ") : ""}`),
+    ...(sketch.connected ?? []).map((item) => `  sketch: pass ${data(item.data)} from ${item.from} to ${item.to}`),
+    ...(sketch.removed ?? []).map((item) => `  sketch: remove the ${item.kind === "block" ? "step" : "data flow"} ${item.label}`),
+    ...(sketch.renamed ?? []).map((item) => `  sketch: "${item.from}" was renamed "${item.to}" on the canvas`)
+  ];
+}
 function formatRequests(context) {
   return [`Pipeline ${context.pipelineId} at ${context.version}. Canvas: ${context.canvasUrl}`, ...context.requests.map((request) => [
     `Request ${request.id} (${request.type})${request.text ? ": " + request.text : ""}`,
     ...request.blocks.map((block) => `  - ${block.label} [${block.id}]${block.code ? ` \u2192 ${block.code.name} at ${block.code.at}; calls ${block.code.calls.slice(0, 3).join("; ") || "nothing"}; called by ${block.code.calledBy.slice(0, 3).join("; ") || "nothing"}` : block.ref ? ` \u2192 ${block.ref}` : ""}`),
+    ...sketchLines(request.brief?.sketch),
     ...(request.brief?.notes ?? []).slice(0, 5).map((item) => `  note: ${item.text}`),
     ...(request.brief?.blockNotes ?? []).slice(0, 5).map((item) => `  note on ${item.label}: ${item.text}`)
   ].join("\n"))].join("\n");
