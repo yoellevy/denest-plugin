@@ -41487,7 +41487,7 @@ function dataFlow(fnNode, callRel) {
       return [];
     }
     const reads = all ? readsOf(unwrap(value).arguments[0]) : readsOf(value);
-    return reads.length ? [["op", reads, writes.slice(0, 6)]] : [];
+    return [["op", reads, writes.slice(0, 6)]];
   };
   const targets = (node2) => node2?.type === "Identifier" || node2?.type?.endsWith("Pattern") ? patternNames(node2).filter((n) => locals.has(n)) : [dname(node2)].filter(Boolean);
   const data = (node2) => {
@@ -42344,8 +42344,9 @@ def index(source):
         if call is not None and call in ctx['io']:
             ctx['io'][call][1] = writes[:6]
             return []
-        reads = reads_of(value)
-        return [['op', reads, writes[:6]]] if reads else []
+        # Kept even when it reads nothing (samples = []): the name is made here, from a plain value, and a loop that
+        # resets its list this way does not feed the next round.
+        return [['op', reads_of(value), writes[:6]]]
 
     def data(node):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -42730,7 +42731,7 @@ async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () 
 }
 
 // logic/facts.mjs
-var factsFormat = 8;
+var factsFormat = 9;
 var operationKinds = /* @__PURE__ */ new Set(["branch", "loop", "return", "await", "writes", "checks"]);
 var skippedKinds = /* @__PURE__ */ new Set(["artifact", "directory", "operation"]);
 function compactFile(meta3, { entities, relations, shapes }) {
@@ -43339,18 +43340,52 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
   );
   tool(
     "propose_plan",
-    "Show your plan on the DeNest map before changing code: each step names the canvas blocks (IDs) it changes. The developer reviews and approves it there.",
+    "Show your plan on the DeNest map before changing code: each step names the canvas blocks (IDs) it changes. Answer every open review thread in replies (will_do, question, not_possible or bigger_change, with a short reason). The developer reviews and approves it there; wait for that approval before changing code unless the request says otherwise.",
     {
       goal: external_exports.string().min(1).max(300),
       steps: external_exports.array(external_exports.object({ title: external_exports.string().min(1).max(120), blocks: external_exports.array(external_exports.string()).min(1).max(12), description: external_exports.string().max(1e3), test: external_exports.string().max(500).optional() })).min(1).max(20),
       risks: external_exports.array(external_exports.string().max(300)).max(10).optional(),
+      questions: external_exports.array(external_exports.string().max(300)).max(10).optional(),
+      replies: external_exports.array(external_exports.object({ thread: external_exports.string().min(1).max(40), status: external_exports.enum(["will_do", "question", "not_possible", "bigger_change"]), text: external_exports.string().min(1).max(2e3) })).max(40).optional(),
       pipeline: external_exports.string().max(100).optional(),
       ...workspaceArg
     },
     async (args) => {
       const current = await workspace(args.workspace);
-      const result = await remote.call("propose_plan", { projectId: current.state.projectId, pipelineId: pipelineOf(current, args.pipeline), goal: args.goal, steps: args.steps, risks: args.risks ?? [] });
-      return `Plan shown on the map with ${result.steps} steps. Ask the developer to review it: ${result.canvasUrl}`;
+      const result = await remote.call("propose_plan", {
+        projectId: current.state.projectId,
+        pipelineId: pipelineOf(current, args.pipeline),
+        goal: args.goal,
+        steps: args.steps,
+        risks: args.risks ?? [],
+        questions: args.questions ?? [],
+        replies: args.replies ?? []
+      });
+      return `Plan shown on the map with ${result.steps} steps${args.replies?.length ? ` and ${args.replies.length} answers on review threads` : ""}. Ask the developer to review it: ${result.canvasUrl}`;
+    }
+  );
+  tool(
+    "review",
+    "The review conversation on the DeNest canvas: list the threads (one per change the developer asked for that needs code, with status and messages), or reply on one. When the developer answers a thread here in the chat, carry their words onto it with fromChat (quote them) so the canvas keeps the whole conversation.",
+    {
+      action: external_exports.enum(["list", "reply"]),
+      thread: external_exports.string().max(40).optional(),
+      text: external_exports.string().max(2e3).optional(),
+      status: external_exports.enum(["will_do", "question", "not_possible", "bigger_change", "agreed", "dropped", "open"]).optional(),
+      fromChat: external_exports.boolean().optional(),
+      all: external_exports.boolean().optional(),
+      pipeline: external_exports.string().max(100).optional(),
+      ...workspaceArg
+    },
+    async (args) => {
+      const current = await workspace(args.workspace), pipelineId = pipelineOf(current, args.pipeline), projectId = current.state.projectId;
+      if (args.action === "reply") {
+        if (!args.thread) throw Error("Name the thread");
+        const result2 = await remote.call("reply_thread", { projectId, pipelineId, thread: args.thread, text: args.text ?? "", ...args.status ? { status: args.status } : {}, ...args.fromChat ? { asUser: true } : {} });
+        return `Thread ${result2.thread} is ${result2.status.replace("_", " ")} (${result2.messages} messages).`;
+      }
+      const result = await remote.call("review_threads", { projectId, pipelineId, ...args.all ? { all: true } : {} });
+      return [`Pipeline ${pipelineId} at ${result.version}. ${approvalRule(result)} Canvas: ${result.canvasUrl}`, ...threadLines(result.threads)].join("\n") || "No review threads.";
     }
   );
   tool(
@@ -43566,7 +43601,9 @@ function logicText(graph, only) {
   return levels.map(([key2, level]) => {
     const logic = level.layers.logic, name = (id) => logic.nodes.find((n) => n.id === id)?.label ?? id;
     const frames = /* @__PURE__ */ new Map();
-    for (const group of logic.groups ?? []) for (const id of group.members) frames.set(id, [...frames.get(id) ?? [], group.label]);
+    const mark = { loop: "\u21BB", branch: "\u2442", path: "\u2192", together: "\u2225", try: "\u26A0" };
+    for (const group of (logic.groups ?? []).filter((g) => !g.removed)) for (const id of group.members)
+      frames.set(id, [...frames.get(id) ?? [], `${mark[group.kind] && !group.label.startsWith(mark[group.kind]) ? mark[group.kind] + " " : ""}${group.label}${group.folded ? " (folded)" : ""}${group.by === "user" ? " (developer's group)" : ""}`]);
     const order = [...logic.nodes].sort((a, b) => (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
     return [`[${key2}]${logic.notShown?.length ? " (not drawn: " + logic.notShown.slice(0, 8).join(", ") + ")" : ""}`, ...order.map((n) => {
       const ins = logic.edges.filter((e) => e.to === n.id && e.from !== n.id).map((e) => `${e.label || "\xB7"} \u2190 ${name(e.from)}`);
@@ -43596,28 +43633,43 @@ function sketchLines(sketch) {
     ...(sketch.added ?? []).map((item) => `  sketch: add a step "${item.label}"${item.desc ? ` (${item.desc})` : ""}${item.takes?.length ? " taking " + item.takes.map((t) => `${data(t.data)} from ${t.from}`).join(", ") : ""}${item.gives?.length ? " and giving " + item.gives.map((g) => `${data(g.data)} to ${g.to}`).join(", ") : ""}`),
     ...(sketch.connected ?? []).map((item) => `  sketch: pass ${data(item.data)} from ${item.from} to ${item.to}`),
     ...(sketch.removed ?? []).map((item) => `  sketch: remove the ${item.kind === "block" ? "step" : "data flow"} ${item.label}`),
-    ...(sketch.renamed ?? []).map((item) => `  sketch: "${item.from}" was renamed "${item.to}" on the canvas`)
+    ...(sketch.kinds ?? []).map((item) => `  sketch: make ${item.members.map((m) => m.label).slice(0, 4).join(", ")} ${{ loop: "repeat", branch: "choose one path (either / or)", path: "one path", together: "run together", try: "be tried, with a fallback if they fail", plain: "a plain group" }[item.to] ?? item.to}${item.from ? ` (now: ${item.from})` : ""}${item.desc ? ": " + item.desc : ""}`)
   ];
 }
-function formatRequests(context) {
-  return [`Pipeline ${context.pipelineId} at ${context.version}. Canvas: ${context.canvasUrl}`, ...context.requests.map((request) => [
-    `Request ${request.id} (${request.type})${request.text ? ": " + request.text : ""}`,
-    ...request.blocks.map((block) => `  - ${block.label} [${block.id}]${block.code ? ` \u2192 ${block.code.name} at ${block.code.at}; calls ${block.code.calls.slice(0, 3).join("; ") || "nothing"}; called by ${block.code.calledBy.slice(0, 3).join("; ") || "nothing"}` : block.ref ? ` \u2192 ${block.ref}` : ""}`),
-    ...sketchLines(request.brief?.sketch),
-    ...(request.brief?.notes ?? []).slice(0, 5).map((item) => `  note: ${item.text}`),
-    ...(request.brief?.blockNotes ?? []).slice(0, 5).map((item) => `  note on ${item.label}: ${item.text}`)
-  ].join("\n"))].join("\n");
+var statusWords = { open: "open", will_do: "will do", question: "question", not_possible: "not possible", bigger_change: "needs a bigger change", agreed: "agreed", dropped: "dropped", done: "done", not_done: "not done yet" };
+function threadLines(threads = []) {
+  return threads.map((thread) => [
+    `  thread ${thread.id} [${statusWords[thread.status] ?? thread.status}] ${thread.change}`,
+    ...(thread.messages ?? []).slice(-3).map((m) => `    ${m.by === "user" ? m.via === "chat" ? "developer (in chat)" : "developer" : m.by === "agent" ? "you" : "DeNest"}: ${m.text}`)
+  ].join("\n"));
 }
-async function pendingRequests(root) {
+function approvalRule(context) {
+  return context.planApproved ? "The plan is approved: go ahead with the items marked will do or agreed." : context.waitForApproval ? "Answer every open thread (propose_plan with replies, or review reply), then wait: the developer approves the whole plan on the canvas before you change code." : "Answer every open thread; you may start on items marked will do or agreed before the whole plan is approved (the developer allowed this).";
+}
+function formatRequests(context) {
+  return [
+    `Pipeline ${context.pipelineId} at ${context.version}. Canvas: ${context.canvasUrl}`,
+    ...context.requests.map((request) => [
+      `Request ${request.id} (${request.type})${request.fromChat ? " (canvas edits sent with the developer's chat message)" : ""}${request.text ? ": " + request.text : ""}`,
+      ...request.blocks.map((block) => `  - ${block.label} [${block.id}]${block.code ? ` \u2192 ${block.code.name} at ${block.code.at}; calls ${block.code.calls.slice(0, 3).join("; ") || "nothing"}; called by ${block.code.calledBy.slice(0, 3).join("; ") || "nothing"}` : block.ref ? ` \u2192 ${block.ref}` : ""}`),
+      ...sketchLines(request.brief?.sketch),
+      ...(request.brief?.notes ?? []).slice(0, 5).map((item) => `  note: ${item.text}`),
+      ...(request.brief?.blockNotes ?? []).slice(0, 5).map((item) => `  note on ${item.label}: ${item.text}`),
+      ...request.brief?.looks?.length ? [`  looks only (DeNest keeps these on the map; nothing to do): ${request.brief.looks.slice(0, 8).map((item) => `${item.label} ${item.what.join(", ")}`).join("; ")}`] : []
+    ].join("\n")),
+    ...context.threads?.length ? ["Review threads:", ...threadLines(context.threads), approvalRule(context)] : []
+  ].join("\n");
+}
+async function pendingRequests(root, sendDrafts = false) {
   const remote = new Remote({ allowSignIn: false }), current = await new Workspace(root, remote).init();
   if (!current.state.projectId) return { current, pipelines: [] };
   const result = await Promise.race([
-    remote.call("get_pending_requests", { projectId: current.state.projectId }),
-    new Promise((_, failed) => setTimeout(() => failed(Error("slow")), 3e3))
+    remote.call("get_pending_requests", { projectId: current.state.projectId, ...sendDrafts ? { sendDrafts: true } : {} }),
+    new Promise((_, failed) => setTimeout(() => failed(Error("slow")), sendDrafts ? 6500 : 3e3))
   ]);
   return { current, pipelines: result.pipelines ?? [] };
 }
-var requestNote = "The developer sent these from the DeNest canvas. Handle them (ask in chat if one is unclear), then mark each done with the DeNest complete_request tool.";
+var requestNote = "The developer sent these from the DeNest canvas. Answer each review thread (propose_plan with replies, or the review tool); when the developer answers one here in the chat, carry their words onto it with review reply fromChat. Follow the approval rule shown, then mark each request done with complete_request.";
 async function runHook(kind) {
   const input2 = await hookInput();
   const root = input2.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
@@ -43630,7 +43682,7 @@ async function runHook(kind) {
     const cached2 = current.graph ? { graph: current.graph, state: current.state } : await cachedGraph(workspaceId);
     if (cached2) context = overview(cached2.graph, cached2.state.canvasUrl);
   } else if (kind === "prompt-requests") {
-    const { pipelines } = await pendingRequests(root).catch(() => ({ pipelines: [] }));
+    const { pipelines } = await pendingRequests(root, true).catch(() => ({ pipelines: [] }));
     if (pipelines.length) context = [requestNote, ...pipelines.map(formatRequests)].join("\n\n");
   } else if (kind === "stop-requests") {
     const { current, pipelines } = await pendingRequests(root).catch(() => ({ pipelines: [] }));
