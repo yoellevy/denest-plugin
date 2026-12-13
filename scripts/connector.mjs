@@ -42803,6 +42803,7 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
   const started = performance.now(), files = /* @__PURE__ */ new Map(), warnings = [], pending = [];
   let read = 0;
   for (const path of await listFiles(root, { maxFiles })) {
+    if (/\.mdx?$/i.test(path)) continue;
     let info;
     try {
       info = await lstat2(join(root, ...path.split("/")));

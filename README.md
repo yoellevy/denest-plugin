@@ -48,7 +48,7 @@ These are setup-skill statuses, not new controls in ChatGPT/Codex's settings UI.
 
 The plugin's local reader (`scripts/connector.mjs serve`) is the agent's DeNest MCP server. It:
 
-- reads files in the workspace (skipping secrets, `.env` files, `node_modules` and build output) and lists structural facts: functions, classes, call sites as written, imports, routes, URLs and line numbers. Code bodies, comments and free text are never included;
+- reads files in the workspace (skipping secrets, `.env` files, `node_modules` and build output) and lists structural facts: functions, classes, call sites as written, imports, routes, local web paths and line numbers. Code bodies, comments, text values, documents and full web addresses are never included;
 - keeps a hash cache, so later syncs read and send only changed files, and re-syncs a few seconds after files change;
 - answers `find`, `callers`, `callees` and `impact` from a local cache of the resolved results the server returns.
 
