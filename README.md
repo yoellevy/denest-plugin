@@ -2,6 +2,10 @@
 
 DeNest maps your codebase on a visual canvas and gives your coding agent short, exact answers about code structure (where things are, who calls what, what a change affects) instead of reading files. Code stays on your machine: a small local reader sends only structural facts, and the DeNest server builds the maps.
 
+**New here? Start with [Getting started](docs/getting-started.md)**: install, your first change, and what leaves your computer.
+
+Reads Python (needs Python 3) and plain JavaScript, and partly Godot GDScript. TypeScript and React are not supported yet.
+
 ## Install
 
 Requires Node.js 20 or later for the local helper. It includes its dependencies.
@@ -59,9 +63,10 @@ Graph building (resolving calls, framework hand-offs, choosing and folding flows
 | `find`, `callers`, `callees`, `impact` | Structure lookups with exact `path:line` answers |
 | `requests` | Pending canvas requests with each block's code location, callers and callees |
 | `propose_plan` | Show a plan on the map, step by step against canvas blocks |
-| `complete_request` | Mark a canvas request done |
+| `review` | Read and answer the review threads of the changes the developer asked for |
+| `complete_request` | Mark a canvas request done; DeNest then redraws the map from the new code and checks each change |
 
-The same reader works from a terminal: `node scripts/connector.mjs map --workspace <folder> [--intent "<flow>"]`.
+See what DeNest can read in a project, without signing in: `node scripts/connector.mjs check --workspace <folder>`. The same reader works from a terminal: `node scripts/connector.mjs map --workspace <folder> [--intent "<flow>"]`.
 
 ## Automatic Send
 

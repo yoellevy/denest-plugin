@@ -42534,7 +42534,10 @@ var PythonAdapter = class extends StructureAdapter {
       }
       if (this.executable || parsed.error?.code === "ETIMEDOUT") break;
     }
-    if (parsed.error?.code === "ENOENT" && !this.executable) this.executable = null;
+    if (!this.executable && parsed.error?.code !== "ETIMEDOUT") {
+      this.executable = null;
+      this.missing = true;
+    }
     if (parsed.status !== 0) throw Error("Python source could not be indexed");
     return JSON.parse(parsed.stdout);
   }
@@ -42807,7 +42810,7 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
       continue;
     }
     const cached2 = cache.files[path];
-    if (cached2 && cached2.size === info.size && cached2.mtimeMs === info.mtimeMs) {
+    if (cached2 && !cached2.unread && cached2.size === info.size && cached2.mtimeMs === info.mtimeMs) {
       files.set(path, cached2);
       continue;
     }
@@ -42831,17 +42834,18 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
   }
   for (const { path, info, text, fileHash, adapter: adapter2 } of pending) {
     const meta3 = { path, hash: fileHash, lines: text.split("\n").length, lang: language(path) };
-    let facts = { ...meta3, status: "uninterpreted" };
+    let facts = { ...meta3, status: "uninterpreted" }, unread = false;
     const minified = text.length / Math.max(1, meta3.lines) > 400;
     if (adapter2 && !minified) {
       try {
         facts = { ...compactFile(meta3, adapter2.extract({ path, text, artifactId: "file" })), status: "indexed" };
       } catch {
-        facts = { ...meta3, status: "error" };
-        warnings.push({ path, code: "adapter_failed" });
+        unread = !!adapter2.missing;
+        facts = { ...meta3, ...unread ? { hash: hash2(fileHash + ":unread") } : {}, status: "error" };
+        warnings.push({ path, code: unread ? "python_missing" : "adapter_failed" });
       }
     }
-    files.set(path, { size: info.size, mtimeMs: info.mtimeMs, facts });
+    files.set(path, { size: info.size, mtimeMs: info.mtimeMs, facts, ...unread ? { unread } : {} });
   }
   if (cacheFile) {
     await mkdir(join(cacheFile, ".."), { recursive: true, mode: 448 });
@@ -42849,12 +42853,64 @@ async function extractFacts(root, { cacheFile, registry: registry2 = new Adapter
     await writeFile(temporary, gzipSync(JSON.stringify({ format: factsFormat, files: Object.fromEntries(files) })), { mode: 384 });
     await rename(temporary, cacheFile);
   }
+  const problems = readProblems(new Map([...files].map(([path, entry]) => [path, { ...entry.facts, missing: !!entry.unread }])));
   return {
     facts: new Map([...files].map(([path, entry]) => [path, entry.facts])),
     read,
     warnings,
+    problems,
     elapsedMs: Math.round(performance.now() - started)
   };
+}
+var readable = /^(?:js|python|gdscript)$/;
+var languageNames = {
+  ts: "TypeScript",
+  tsx: "TypeScript",
+  mts: "TypeScript",
+  cts: "TypeScript",
+  jsx: "React (JSX)",
+  vue: "Vue",
+  svelte: "Svelte",
+  ipynb: "Jupyter notebook",
+  java: "Java",
+  go: "Go",
+  rs: "Rust",
+  c: "C",
+  h: "C",
+  cpp: "C++",
+  cc: "C++",
+  hpp: "C++",
+  cs: "C#",
+  kt: "Kotlin",
+  swift: "Swift",
+  rb: "Ruby",
+  php: "PHP",
+  scala: "Scala",
+  dart: "Dart",
+  lua: "Lua",
+  r: "R",
+  jl: "Julia"
+};
+function readProblems(facts) {
+  const counts = {}, files = [...facts.values()];
+  let read = 0, python = 0, failed = 0;
+  for (const file2 of files) {
+    if (readable.test(file2.lang)) {
+      if (file2.status === "indexed") read++;
+      else if (file2.lang === "python" && file2.missing) python++;
+      else if (file2.status === "error") failed++;
+    } else if (languageNames[file2.lang]) counts[languageNames[file2.lang]] = (counts[languageNames[file2.lang]] ?? 0) + 1;
+  }
+  const plural2 = (n, what) => `${n} ${what} file${n === 1 ? "" : "s"}`;
+  const others = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, n]) => plural2(n, name)).join(", ");
+  const notes = [
+    python ? `Python 3 was not found on this computer, so ${plural2(python, "Python")} could not be read. DeNest uses it only to parse .py files and never runs them. Install Python 3 from python.org, restart your coding agent, then ask again.` : "",
+    others ? `Not supported yet: ${others}. DeNest reads Python and plain JavaScript (.js, .mjs, .cjs), and partly Godot GDScript.` : "",
+    failed ? `${plural2(failed, "code")} could not be parsed (a syntax error, or JSX inside a .js file).` : ""
+  ].filter(Boolean);
+  const blocking = !read;
+  if (blocking && !notes.length) notes.push("No code was found in this folder. DeNest reads Python and plain JavaScript (.js, .mjs, .cjs), and partly Godot GDScript. Open the folder that holds your code and ask again.");
+  return { blocking, notes };
 }
 function factsDelta(current, synced = {}) {
   const upsert = [], remove = [];
@@ -42881,7 +42937,7 @@ function packFacts(files, maxChunkBytes = 9e5) {
 }
 
 // remote-plugin/connector.mjs
-var version2 = "0.4.0";
+var version2 = "0.8.3";
 var origin = new URL(process.env.DENEST_ORIGIN ?? "https://denest.ai");
 if (origin.href !== origin.origin + "/" || !(origin.protocol === "https:" || origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) throw Error("Invalid DENEST_ORIGIN");
 var endpoint = new URL(process.env.DENEST_MCP_PATH ?? "/api/mcp", origin);
@@ -43115,7 +43171,8 @@ var Workspace = class {
   }
   async syncNow() {
     const started = performance.now();
-    const { facts, read, warnings } = await extractFacts(this.root, { cacheFile: join2(this.dir, "facts.json.gz") });
+    const { facts, read, warnings, problems } = await extractFacts(this.root, { cacheFile: join2(this.dir, "facts.json.gz") });
+    if (problems.blocking) throw Error("DeNest cannot map this project yet. " + problems.notes.join(" "));
     let synced = this.state.synced ?? {}, baseVersion = this.state.version ?? null, sent = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       const { upsert, remove } = factsDelta(facts, synced);
@@ -43157,7 +43214,7 @@ var Workspace = class {
       break;
     }
     if (this.state.graphVersion !== this.state.version || !this.graph) await this.refreshGraph();
-    return { files: facts.size, read, sent, warnings: warnings.length, elapsedMs: Math.round(performance.now() - started) };
+    return { files: facts.size, read, sent, warnings: warnings.length, notes: problems.notes, elapsedMs: Math.round(performance.now() - started) };
   }
   async refreshGraph() {
     const path = join2(this.dir, "graph.json.gz");
@@ -43291,7 +43348,7 @@ function serve({ root = process.env.DENEST_WORKSPACE ?? process.env.CLAUDE_PROJE
       const current = await workspace(args.workspace), synced = await current.sync();
       current.watch();
       return `DeNest is ready. Project canvas: ${current.state.canvasUrl}
-${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.elapsedMs / 1e3).toFixed(1)} s; ${current.graph.units.length} functions resolved.`;
+${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.elapsedMs / 1e3).toFixed(1)} s; ${current.graph.units.length} functions resolved.${synced.notes?.length ? "\nTell the developer: " + synced.notes.join(" ") : ""}`;
     }
   );
   tool(
@@ -43311,6 +43368,7 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
         ...result.logic?.length ? [] : [`${result.flow?.length ? "Who calls whom (Calls layer), top level" : "Top level"}: ${result.boxes.slice(0, 12).join(" \xB7 ")}`],
         `${synced.sent} changed files synced; ${((performance.now() - started) / 1e3).toFixed(1)} s.${result.naming === "pending" ? " Plain-language names arrive on the canvas in a few seconds." : ""}`,
         ...result.alternatives?.length ? [`Other starting points DeNest considered (map again naming one if this is not the flow you meant): ${result.alternatives.join("; ")}`] : [],
+        ...synced.notes?.length ? ["Tell the developer: " + synced.notes.join(" ")] : [],
         ...result.notSeen ? [`What DeNest could not see: ${result.notSeen}`] : [],
         ...result.rule ? [result.rule] : []
       ].join("\n");
@@ -43388,6 +43446,22 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
       return [`Pipeline ${pipelineId} at ${result.version}. ${approvalRule(result)} Canvas: ${result.canvasUrl}`, ...threadLines(result.threads)].join("\n") || "No review threads.";
     }
   );
+  const recheck = async (current, pipelineId) => {
+    const projectId = current.state.projectId, waiting = /* @__PURE__ */ new Set(["will_do", "agreed", "not_done"]);
+    const open3 = (await remote.call("review_threads", { projectId, pipelineId })).threads.filter((thread) => waiting.has(thread.status));
+    if (!open3.length) return "";
+    await current.sync();
+    const { graph } = await remote.call("get_pipeline", { projectId, pipelineId });
+    if (!graph?.engine || graph.engine.factsVersion === current.state.version) return "";
+    const result = await remote.call("map_code", { projectId, pipelineId, ...graph.engine.intent ? { intent: graph.engine.intent } : {} });
+    const ids = new Set(open3.map((thread) => thread.id)), after = (await remote.call("review_threads", { projectId, pipelineId, all: true })).threads.filter((thread) => ids.has(thread.id));
+    return [
+      " DeNest drew the map again from the new code and checked what the developer asked for:",
+      ...after.map((thread) => `  [${statusWords[thread.status] ?? thread.status}] ${thread.change}${thread.messages?.length ? " \u2014 " + thread.messages.at(-1).text : ""}`),
+      `Tell the developer the new map is ready to review and apply: ${result.canvasUrl}`,
+      ...after.some((thread) => thread.status === "not_done") ? ["For anything not done: finish it, or tell the developer why it is not on the map (DeNest matches a new step by its name)."] : []
+    ].join("\n");
+  };
   tool(
     "complete_request",
     "Mark a canvas request as done after handling it, with a short message the developer sees on the canvas.",
@@ -43396,7 +43470,7 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
       const current = await workspace(args.workspace), pipelineId = pipelineOf(current, args.pipeline);
       const pipeline = await remote.call("get_pipeline", { projectId: current.state.projectId, pipelineId });
       await remote.call("complete_canvas_request", { projectId: current.state.projectId, pipelineId, requestId: args.requestId, version: pipeline.meta.currentVersion, message: args.message });
-      return "Request marked done on the canvas.";
+      return "Request marked done on the canvas." + await recheck(current, pipelineId).catch(() => "");
     }
   );
   tool(
@@ -43715,6 +43789,17 @@ async function main() {
     await serve({ root: option("workspace") }).connect(new StdioServerTransport());
     return;
   }
+  if (command === "check") {
+    const root = resolve2(option("workspace") ?? process.cwd()), { facts, problems, elapsedMs } = await extractFacts(root);
+    const files = [...facts.values()].filter((file2) => file2.status === "indexed" && file2.lang !== "markdown");
+    console.log([
+      `DeNest ${version2} on ${process.platform} ${process.arch}, Node ${process.versions.node}`,
+      `Read ${files.length} code files (${files.reduce((sum, file2) => sum + (file2.symbols?.length ?? 0), 0)} functions and classes) in ${(elapsedMs / 1e3).toFixed(1)} s. Nothing was sent.`,
+      ...problems.notes,
+      problems.blocking ? "Not ready to map this folder." : "Ready to map this folder."
+    ].join("\n"));
+    process.exit(problems.blocking ? 1 : 0);
+  }
   if (command === "login") {
     await new Remote().open({ interactive: true });
     console.log("DeNest connected.");
@@ -43740,7 +43825,7 @@ async function main() {
     console.log(answer(current.graph, command, rest.find((item) => !item.startsWith("--") && item !== option("workspace")) ?? ""));
     process.exit(0);
   }
-  console.log("DeNest local reader: serve | login | sync | map [--intent TEXT] | find|callers|callees|impact NAME  [--workspace DIR]");
+  console.log("DeNest local reader: serve | check | login | sync | map [--intent TEXT] | find|callers|callees|impact NAME  [--workspace DIR]");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve2(process.argv[1])).href) {
   main().catch((error62) => {

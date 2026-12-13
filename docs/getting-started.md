@@ -1,0 +1,72 @@
+# Getting started with DeNest
+
+DeNest draws your code as a map: the steps, and the data that moves between them. You change the map, your coding agent plans and makes the change, and DeNest shows you what was really done.
+
+This is an early preview. Things will be rough; that is why we want your feedback.
+
+## Before you start
+
+- **Claude Code** and **Node.js 20** or later
+- **Python 3**, if your project has Python files
+- A **Google account** (any email works, [it does not have to be Gmail](https://accounts.google.com/signup))
+
+| Your project | Works today? |
+| --- | --- |
+| Python | Yes |
+| JavaScript (`.js`, `.mjs`, `.cjs`) | Yes |
+| Godot (GDScript) | Partly: who calls whom, without the data |
+| TypeScript, React (JSX), notebooks, other languages | Not yet |
+
+## Install (2 minutes)
+
+In Claude Code, inside your project:
+
+```
+/plugin marketplace add yoellevy/denest-plugin
+/plugin install denest@denest
+```
+
+Restart Claude Code, then ask:
+
+> Map how `<something your project does>` works with DeNest
+
+The first time, a browser window opens for a one-time sign-in. Then you get a link to your map.
+
+## Your first change
+
+1. **Look.** Double-click a block marked "inside" to open it. Arrows carry the names of the data.
+2. **Sketch.** Press **Block**, name the step, and drag from a block's dot to another block to connect them. Say in the panel what it should do.
+3. **Tell your agent**, in Claude Code: "I sketched a change, take a look". Anything you drew goes along with your message.
+4. **Review.** The canvas says when the agent has a plan. Press **Review plan**, then **Approve plan**. The agent should not touch your code before that.
+5. **Say "go ahead"** in Claude Code. When the agent is done, DeNest reads your code again, draws the new map and marks your request *done* or *not done*.
+6. **Apply** the new map: **Preview proposed graph**, then **Apply proposal**.
+
+Moving blocks, colors, names, notes and folding groups only change the map, never your code.
+
+## What leaves your computer
+
+| | |
+| --- | --- |
+| **Sent to DeNest** | Names of functions, classes, variables and files, which function calls which, web routes, and line numbers. Also what you write on the canvas, and the plans and messages your agent puts there |
+| **Sent to an AI model (OpenAI)** to give blocks plain names | Function names, file paths and the names of the data between steps |
+| **Never sent** | The code itself, comments, and the content of your files. Secret files such as `.env` are not read at all |
+
+Names can still say a lot about a project. If even function names are confidential, please do not use DeNest on it yet.
+
+To have your project deleted from the server, ask the person who invited you.
+
+## If something is wrong
+
+See what DeNest can read here. It needs no sign-in and sends nothing. Ask your agent: "run the DeNest connector's `check` command on this project", or run `node <plugin folder>/scripts/connector.mjs check`.
+
+- **"Python 3 was not found"**: install it from [python.org](https://www.python.org/downloads/), restart Claude Code and ask again.
+- **"Not supported yet"**: your project is mostly in a language from the "not yet" list.
+- **A step is missing on the map**: the map reply lists what DeNest could not follow. Ask again and name the function to start from.
+
+## Tell us
+
+Send whatever you notice to the person who invited you, or [open an issue](https://github.com/yoellevy/denest-plugin/issues) (issues are public: no private code or names there). Most useful:
+
+1. Where did you get stuck, or not know what to do next?
+2. Was the map right? What was missing or wrong?
+3. Did it help you understand or change something, or would you have been faster without it?

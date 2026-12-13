@@ -18,6 +18,7 @@ assert.equal(portable.mcpServers.denest.url, 'https://denest.ai/api/mcp', 'Use t
 assert.equal(legacy.mcpServers.denest.command, 'node');
 assert.deepEqual(legacy.mcpServers.denest.args, ['${CLAUDE_PLUGIN_ROOT}/scripts/connector.mjs', 'serve']);
 const reader = await readFile(new URL('../scripts/connector.mjs', import.meta.url), 'utf8');
-for (const name of ['buildGraph', 'flowMap', 'chooseEntry', 'resolveCall', 'logicFloor', 'attachLogic', 'layoutLogic', 'elkjs']) assert.ok(!reader.includes(name), 'Graph-building logic must stay on the server: ' + name);
+assert.match(reader, new RegExp(`version\\d* = "${plugin.version.replaceAll(".", "\\.")}"`), 'The bundled reader must carry the package version');
+for (const name of ['buildGraph', 'flowMap', 'chooseEntry', 'resolveCall', 'logicFloor', 'attachLogic', 'layoutLogic', 'elkjs', 'carryEdits', 'checkThreads']) assert.ok(!reader.includes(name), 'Graph-building logic must stay on the server: ' + name);
 await readFile(new URL('../' + plugin.extensions['com.openai'].onboardingSkill, import.meta.url));
 console.log(`DeNest ${plugin.version}: package identity, entry points and connection settings verified.`);
