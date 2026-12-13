@@ -48,7 +48,7 @@ Moving blocks, colors, names, notes and folding groups only change the map, neve
 | | |
 | --- | --- |
 | **Sent to DeNest** | Names of functions, classes, variables and files, which function calls which, local web paths in the code (like `/api/orders`, without anything after `?`), and line numbers. Also what you write on the canvas, and the plans and messages your agent puts there |
-| **Sent to an AI model (OpenAI)** to give blocks plain names | Function names, file paths and the names of the data between steps |
+| **Sent to an AI model (OpenAI)** to give blocks plain names | Names of functions, routes and tools, file paths, the names of the data between steps, and the names used in conditions |
 | **Never sent** | The code itself, comments, texts and values inside the code, and full web addresses. Documents (`.md`) and secret files such as `.env` are not read at all |
 
 Names can still say a lot about a project. If even function names are confidential, please do not use DeNest on it yet.
