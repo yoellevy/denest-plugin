@@ -1,0 +1,11 @@
+{
+  "name": "denest",
+  "displayName": "DeNest",
+  "version": "0.8.4",
+  "description": "Map your codebase on the DeNest canvas and let your coding agent look up structure instead of reading files. Code stays on your machine.",
+  "author": {
+    "name": "DeNest"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json"
+}

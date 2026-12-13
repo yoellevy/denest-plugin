@@ -1,0 +1,25 @@
+{
+  "denest": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/connector.mjs session-start",
+        "timeout": 15
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/connector.mjs prompt-requests",
+        "timeout": 8
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/connector.mjs stop-requests",
+        "timeout": 8
+      }
+    ]
+  }
+}

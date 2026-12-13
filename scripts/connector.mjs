@@ -42938,7 +42938,7 @@ function packFacts(files, maxChunkBytes = 9e5) {
 }
 
 // remote-plugin/connector.mjs
-var version2 = "0.8.3";
+var version2 = "0.8.4";
 var origin = new URL(process.env.DENEST_ORIGIN ?? "https://denest.ai");
 if (origin.href !== origin.origin + "/" || !(origin.protocol === "https:" || origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) throw Error("Invalid DENEST_ORIGIN");
 var endpoint = new URL(process.env.DENEST_MCP_PATH ?? "/api/mcp", origin);
@@ -43747,7 +43747,11 @@ async function pendingRequests(root, sendDrafts = false) {
 var requestNote = "The developer sent these from the DeNest canvas. Answer each review thread (propose_plan with replies, or the review tool); when the developer answers one here in the chat, carry their words onto it with review reply fromChat. Follow the approval rule shown, then mark each request done with complete_request.";
 async function runHook(kind) {
   const input2 = await hookInput();
-  const root = input2.cwd ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+  const isAntigravity = typeof input2.hookEventName === "string" || Array.isArray(input2.workspacePaths) || typeof input2.conversationId === "string";
+  if (kind === "prompt-requests" && isAntigravity && Number(input2.invocationNum ?? 0) > 0) return;
+  if (kind === "stop-requests" && isAntigravity && input2.continuationActive) return;
+  if (kind === "grep-hint" && isAntigravity) return;
+  const root = input2.cwd ?? input2.workspacePaths?.[0] ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   const workspaceId = await existingWorkspace(root).catch(() => null);
   if (!workspaceId) return;
   let context = null;
@@ -43766,14 +43770,19 @@ async function runHook(kind) {
     if (!fresh.length) return;
     current.state.handedOver = [...seen, ...fresh.flatMap((item) => item.requests.map((request) => request.id))].slice(-200);
     await current.saveState();
-    process.stdout.write(JSON.stringify({ decision: "block", reason: [requestNote, ...fresh.map(formatRequests)].join("\n\n") }));
+    process.stdout.write(JSON.stringify({ decision: isAntigravity ? "continue" : "block", reason: [requestNote, ...fresh.map(formatRequests)].join("\n\n") }));
     return;
   } else {
     const cached2 = await cachedGraph(workspaceId);
     if (cached2) context = grepHint(cached2.graph, input2.tool_input?.pattern ?? "");
   }
+  if (!context) return;
+  if (isAntigravity) {
+    process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: context } }] }));
+    return;
+  }
   const eventName = { "session-start": "SessionStart", "prompt-requests": "UserPromptSubmit" }[kind] ?? "PreToolUse";
-  if (context) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: eventName, additionalContext: context } }));
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: eventName, additionalContext: context } }));
 }
 async function main() {
   const [command, ...rest] = process.argv.slice(2);

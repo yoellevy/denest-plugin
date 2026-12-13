@@ -12,6 +12,12 @@ Requires Node.js 20 or later for the local helper. It includes its dependencies.
 
 In Claude Code, run `/plugin marketplace add yoellevy/denest-plugin`, then `/plugin install denest@denest`. Ask your agent to "map this project with DeNest". The first time, a browser window opens for a one-time sign-in.
 
+In **Antigravity**, clone or place this repo at `~/.gemini/config/plugins/denest` (or `.agents/plugins/denest` in your project, or point `plugins.json` at its parent folder). Antigravity loads `plugin.json`, `mcp_config.json`, `hooks.json`, and `skills/` natively—ask your agent to "map this project with DeNest" and finish the one-time browser sign-in.
+
+In **Cursor**, clone or place this repo at `~/.cursor/plugins/local/denest` (Cursor loads `.cursor-plugin/plugin.json`, `mcp.json`, and `skills/`), or add `https://denest.ai/api/mcp` / `node <plugin>/scripts/connector.mjs serve` in `.cursor/mcp.json`.
+
+For **any other coding agent**, follow [AGENTS.md](AGENTS.md): connect MCP to `node <plugin>/scripts/connector.mjs serve` (local stdio) or `https://denest.ai/api/mcp` (hosted OAuth) and load `skills/denest/SKILL.md`.
+
 For Codex on a new PC:
 
 1. Install Codex desktop and Node.js 20 or later.

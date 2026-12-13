@@ -6,7 +6,7 @@ This is an early preview. Things will be rough; that is why we want your feedbac
 
 ## Before you start
 
-- **Claude Code** and **Node.js 20** or later
+- **Claude Code**, **Antigravity**, **Codex**, **Cursor**, or any MCP-capable coding agent, plus **Node.js 20** or later
 - **Python 3**, if your project has Python files
 - A **Google account** (any email works, [it does not have to be Gmail](https://accounts.google.com/signup))
 
@@ -26,7 +26,9 @@ In Claude Code, inside your project:
 /plugin install denest@denest
 ```
 
-Restart Claude Code, then ask:
+Or in **Antigravity**, place this repo at `~/.gemini/config/plugins/denest` (or `.agents/plugins/denest` in your project). For **Codex**, **Cursor**, or any other coding agent, see the install options in [README.md](../README.md) and [AGENTS.md](../AGENTS.md).
+
+Restart or refresh your coding agent, then ask:
 
 > Map how `<something your project does>` works with DeNest
 

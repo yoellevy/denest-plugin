@@ -25,5 +25,21 @@ try {
     const out = run([hook], { input: JSON.stringify({ cwd: join(root, 'python') }), env: { ...process.env, DENEST_HOME: join(root, 'home') } });
     assert.equal(out.status, 0, hook); assert.equal(out.stdout, '', hook + ' stays silent');
   }
+  for (const [hook, payload] of [
+    ['session-start', { hookEventName: 'SessionStart', workspacePaths: [join(root, 'python')] }],
+    ['prompt-requests', { hookEventName: 'PreInvocation', invocationNum: 0, workspacePaths: [join(root, 'python')] }],
+    ['stop-requests', { hookEventName: 'Stop', continuationActive: false, workspacePaths: [join(root, 'python')] }]
+  ]) {
+    const out = run([hook], { input: JSON.stringify(payload), env: { ...process.env, DENEST_HOME: join(root, 'home') } });
+    assert.equal(out.status, 0, 'antigravity ' + hook); assert.equal(out.stdout, '', 'antigravity ' + hook + ' stays silent');
+  }
+  const initialized = project('initialized', { '.denest/workspace.json': JSON.stringify({ workspaceId: 'test-workspace-id' }) });
+  for (const [hook, payload] of [
+    ['prompt-requests', { hookEventName: 'PreInvocation', invocationNum: 1, cwd: initialized }],
+    ['stop-requests', { hookEventName: 'Stop', continuationActive: true, cwd: initialized }]
+  ]) {
+    const out = run([hook], { input: JSON.stringify(payload), env: { ...process.env, DENEST_HOME: join(root, 'home') } });
+    assert.equal(out.status, 0, 'antigravity guard ' + hook); assert.equal(out.stdout, '', 'antigravity guard ' + hook + ' stays silent');
+  }
   console.log('DeNest reader: Python, JavaScript, clear messages and quiet hooks checked.');
 } finally { rmSync(root, { recursive: true, force: true }); }

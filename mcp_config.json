@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "denest": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/scripts/connector.mjs", "serve"]
+    }
+  }
+}
