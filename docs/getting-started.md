@@ -34,6 +34,8 @@ Restart or refresh your coding agent, then ask:
 
 The first time, a browser window opens for a one-time sign-in. Then you get a link to your map.
 
+**Working over SSH or in a container?** Your agent shows a link and a short code instead. Open the link in the browser on your own computer, sign in, type the code, and tell the agent you are done. If it opened a browser page that could not load, tell the agent: "my browser is on another computer".
+
 ## Your first change
 
 1. **Look.** Double-click a block marked "inside" to open it. Arrows carry the names of the data.
@@ -49,9 +51,9 @@ Moving blocks, colors, names, notes and folding groups only change the map, neve
 
 | | |
 | --- | --- |
-| **Sent to DeNest** | Names of functions, classes, variables and files, which function calls which, local web paths in the code (like `/api/orders`, without anything after `?`), and line numbers. Also what you write on the canvas, and the plans and messages your agent puts there |
+| **Sent to DeNest** | Names of functions, classes, variables and files, which function calls which, local web paths in the code (like `/api/orders`, without anything after `?`), simple lowercase dictionary keys (like `psd` in `heads["psd"]`), and line numbers. Also what you write on the canvas, and the plans and messages your agent puts there |
 | **Sent to an AI model (OpenAI)** to give blocks plain names | Names of functions, routes and tools, file paths, the names of the data between steps, and the names used in conditions |
-| **Never sent** | The code itself, comments, texts and values inside the code, and full web addresses. Documents (`.md`) and secret files such as `.env` are not read at all |
+| **Never sent** | The code itself, comments, other texts and values inside the code, and full web addresses. Documents (`.md`) and secret files such as `.env` are not read at all |
 
 Names can still say a lot about a project. If even function names are confidential, please do not use DeNest on it yet.
 

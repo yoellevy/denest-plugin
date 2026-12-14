@@ -9547,7 +9547,7 @@ import { watch } from "node:fs";
 import { join as join2, resolve as resolve2, basename as basename2 } from "node:path";
 import { homedir } from "node:os";
 import { createServer } from "node:http";
-import { randomBytes, randomUUID as randomUUID2, timingSafeEqual, createCipheriv, createDecipheriv } from "node:crypto";
+import { createHash as createHash2, randomBytes, randomUUID as randomUUID2, timingSafeEqual, createCipheriv, createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 import { gzipSync as gzipSync2, gunzipSync as gunzipSync2 } from "node:zlib";
 import { pathToFileURL } from "node:url";
@@ -42031,7 +42031,8 @@ CONTAINERS = {'ModuleList', 'Sequential', 'ModuleDict', 'list', 'tuple'}
 
 def index(source):
     tree = ast.parse(source)
-    out = {'symbols': [], 'calls': [], 'imports': [], 'assigns': [], 'params': [], 'bases': [], 'registers': [], 'returns': [], 'shapes': []}
+    out = {'symbols': [], 'calls': [], 'imports': [], 'assigns': [], 'params': [], 'bases': [], 'registers': [], 'returns': [], 'shapes': [],
+        'holds': [], 'picks': []}
     call_index, functions = {}, []
     imported = {}
     for node in ast.walk(tree):
@@ -42049,6 +42050,21 @@ def index(source):
                 imported.setdefault(local, []).append(target)
                 out['imports'].append([local, target, node.lineno])
 
+    def dotted(expr):
+        parts = []
+        while isinstance(expr, ast.Attribute):
+            parts.append(expr.attr); expr = expr.value
+        if isinstance(expr, ast.Subscript):
+            return dotted(expr.value) if not parts else None
+        return '.'.join([expr.id, *reversed(parts)]) if isinstance(expr, ast.Name) else None
+
+    def simple_key(expr):
+        # A dictionary key that is a plain lowercase name ("psd") or a named constant (HeadType.PSD); never other text.
+        if isinstance(expr, ast.Constant):
+            value = expr.value
+            return value if isinstance(value, str) and value.isidentifier() and value.islower() and len(value) <= 40 else None
+        return dotted(expr) if isinstance(expr, ast.Attribute) and expr.attr.isupper() else None
+
     class Index(ast.NodeVisitor):
         owner = None
         selfname = None
@@ -42065,6 +42081,9 @@ def index(source):
                         return None
                     parts.reverse()
                     return inner + '().' + '.'.join(parts)
+                elif isinstance(expr, ast.Subscript) and self.held(expr.value):
+                    # An item of a list or dictionary kept on the object or in a constant: self.heads[name](x).
+                    expr = expr.value
                 else:
                     break
             if not isinstance(expr, ast.Name):
@@ -42081,6 +42100,88 @@ def index(source):
                     return base + ('.' + rest if rest else '')
                 return base + ('#' + rest if rest else '')
             return '.'.join(parts)
+
+        def held(self, expr):
+            base = expr
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            return isinstance(base, ast.Name) and (base is not expr and base.id == self.selfname or base is expr and base.id.isupper())
+
+        def place(self, expr):
+            # A field or variable that can hold a list or dictionary.
+            if isinstance(expr, ast.Name):
+                return expr.id
+            if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) and expr.value.id == self.selfname:
+                return 'this.' + expr.attr
+            return None
+
+        def hold(self, name, key, value, line, by=None):
+            # One thing a list or dictionary holds: its key and what it is (names only).
+            if isinstance(value, ast.IfExp):
+                self.hold(name, key, value.body, line, by); self.hold(name, key, value.orelse, line, by)
+                return
+            kind = self.spec(value)
+            if isinstance(value, (ast.Name, ast.Attribute)) and not kind.startswith('param:'):
+                found = self.target(value)
+                if found and not found.startswith('this.'):
+                    kind = 'ref:' + found
+            out['holds'].append([self.owner, name, '|'.join([(simple_key(key) if key is not None else None) or '', kind, by or '']), line])
+
+        def contents(self, name, value, line):
+            # What is put in when the list or dictionary is made.
+            if isinstance(value, ast.Call):
+                short = value.func.attr if isinstance(value.func, ast.Attribute) else value.func.id if isinstance(value.func, ast.Name) else None
+                if short in ('ModuleDict', 'ModuleList', 'dict', 'list', 'tuple', 'OrderedDict'):
+                    if value.args:
+                        self.contents(name, value.args[0], line)
+                    for word in value.keywords:
+                        if word.arg:
+                            self.hold(name, ast.Constant(value=word.arg), word.value, line)
+                return
+            if isinstance(value, ast.Dict):
+                for key, item in zip(value.keys, value.values):
+                    if key is not None:
+                        self.hold(name, key, item, line)
+            elif isinstance(value, (ast.List, ast.Tuple)):
+                for item in value.elts:
+                    if isinstance(item, ast.Tuple) and len(item.elts) == 2 and isinstance(item.elts[0], ast.Constant):
+                        self.hold(name, item.elts[0], item.elts[1], line)
+                    elif not isinstance(item, (ast.Constant, ast.Starred)):
+                        self.hold(name, None, item, line)
+            elif isinstance(value, (ast.DictComp, ast.ListComp)):
+                by = dotted(value.generators[0].iter) or (dotted(value.generators[0].iter.func.value) if isinstance(value.generators[0].iter, ast.Call) and isinstance(value.generators[0].iter.func, ast.Attribute) else None)
+                self.hold(name, None, value.value if isinstance(value, ast.DictComp) else value.elt, line, by)
+
+        def rounds(self, target, source, line):
+            # What a loop gives its variables: the items or the keys of what it goes through.
+            if isinstance(source, ast.Call):
+                func = source.func
+                short = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+                pair = isinstance(target, (ast.Tuple, ast.List)) and target.elts
+                if short == 'enumerate' and source.args and pair and len(pair) == 2:
+                    return self.rounds(pair[1], source.args[0], line)
+                if short == 'zip' and pair and len(pair) == len(source.args):
+                    for one, part in zip(pair, source.args):
+                        self.rounds(one, part, line)
+                    return
+                if short in ('tqdm', 'list', 'tuple', 'sorted', 'reversed') and source.args:
+                    return self.rounds(target, source.args[0], line)
+                if isinstance(func, ast.Attribute) and short in ('items', 'values', 'keys') and not source.args:
+                    place = self.place(func.value)
+                    if place:
+                        if short == 'items' and pair and len(pair) == 2:
+                            self.named(pair[0], 'key:' + place, line); self.named(pair[1], 'item:' + place, line)
+                        elif short != 'items':
+                            self.named(target, ('item:' if short == 'values' else 'key:') + place, line)
+                    return
+            place = self.place(source)
+            if place and isinstance(target, ast.Name):
+                return self.named(target, 'each:' + place, line)
+            self.assign(target, source, line)
+
+        def named(self, target, kind, line):
+            if isinstance(target, ast.Name):
+                out['assigns'].append([self.owner, target.id, kind, line])
 
         def spec(self, value):
             if isinstance(value, ast.Call):
@@ -42162,12 +42263,19 @@ def index(source):
             kind = self.spec(value)
             if kind != '?':
                 out['assigns'].append([self.owner, name, kind, line])
+            self.contents(name, value, line)
+            if isinstance(value, ast.Subscript) and self.held(value.value) and dotted(value.slice):
+                # Taken by a name: norm = NORMS[cfg.norm].
+                out['picks'].append([self.owner, self.target(value.value), dotted(value.slice), line])
 
         def visit_Assign(self, node):
             for target in node.targets:
                 if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple) and len(target.elts) == len(node.value.elts):
                     for t, v in zip(target.elts, node.value.elts):
                         self.assign(t, v, node.lineno)
+                elif isinstance(target, ast.Subscript) and self.place(target.value):
+                    # Put in one by one: self.heads[name] = build_head(cfg).
+                    self.hold(self.place(target.value), target.slice, node.value, node.lineno, None if simple_key(target.slice) else dotted(target.slice))
                 else:
                     self.assign(target, node.value, node.lineno)
             self.generic_visit(node)
@@ -42178,7 +42286,11 @@ def index(source):
             self.generic_visit(node)
 
         def visit_For(self, node):
-            self.assign(node.target, node.iter, node.lineno)
+            self.rounds(node.target, node.iter, node.lineno)
+            self.generic_visit(node)
+
+        def visit_comprehension(self, node):
+            self.rounds(node.target, node.iter, node.iter.lineno)
             self.generic_visit(node)
 
         def visit_Return(self, node):
@@ -42194,9 +42306,24 @@ def index(source):
                 args = [self.spec(a) for a in node.args]
                 call_index[id(node)] = len(out['calls'])
                 out['calls'].append([self.owner, name, args, node.func.lineno, node.func.end_lineno])
+                if isinstance(node.func, ast.Subscript) and dotted(node.func.slice):
+                    # Which name decides the item that is called: HEADS[cfg.type](...).
+                    out['picks'].append([self.owner, name, dotted(node.func.slice), node.func.lineno])
+                place = self.place(node.func.value) if isinstance(node.func, ast.Attribute) else None
+                if place and node.func.attr == 'append' and len(node.args) == 1 and isinstance(node.args[0], (ast.Call, ast.Name, ast.IfExp)):
+                    self.hold(place, None, node.args[0], node.lineno)
+                elif place and node.func.attr == 'update' and len(node.args) == 1:
+                    self.contents(place, node.args[0], node.lineno)
+                elif place and node.func.attr == 'add_module' and len(node.args) == 2:
+                    self.hold(place, node.args[0], node.args[1], node.lineno)
             self.generic_visit(node)
 
     Index().visit(tree)
+    # A function's own list matters only when the function goes through it or picks from it; results it collects do not.
+    used = {(owner, kind.split(':', 1)[-1]) for owner, _, kind, _ in out['assigns'] if kind.split(':', 1)[0] in ('key', 'item', 'each', 'member', 'var')}
+    used |= {(owner, name) for owner, name, _, _ in out['picks']}
+    out['holds'] = [item for item in out['holds'] if item[1].startswith('this.') or item[0] is None
+        or out['symbols'][item[0]][1] == 'class' or (item[0], item[1]) in used]
 
     # The shape of each function: its calls in the order they run, with branches, loops, returns and error paths.
     # Names only. Lambdas and nested functions run later, so they are not part of the caller's steps.
@@ -42219,6 +42346,46 @@ def index(source):
                     if not any(f == name or f.startswith(name + '.') for f in found):
                         found = [f for f in found if not name.startswith(f + '.')] + [name]
         return found[:3]
+
+    def check_of(test):
+        # What a branch checks, in names: ['is', 'head', ['RayHead']], ['eq', 'name', ['psd']], ['none', 'x'], ['on', 'flag'].
+        # A compared text is kept only for a loop's own variable, when it is a plain lowercase name (a dictionary key).
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            inner = check_of(test.operand)
+            return ['not', inner] if inner else None
+        if isinstance(test, ast.BoolOp):
+            parts = [check_of(value) for value in test.values][:4]
+            return ['and' if isinstance(test.op, ast.And) else 'or', *parts] if any(parts) else None
+        if isinstance(test, ast.Call) and isinstance(test.func, ast.Name) and test.func.id == 'isinstance' and len(test.args) == 2:
+            name, kinds = dotted(test.args[0]), test.args[1].elts if isinstance(test.args[1], ast.Tuple) else [test.args[1]]
+            kinds = [(dotted(kind) or '').split('.')[-1] for kind in kinds]
+            return ['is', name, kinds[:8]] if name and all(kinds) else None
+        if isinstance(test, ast.Compare) and len(test.ops) == 1:
+            op, left, right = test.ops[0], test.left, test.comparators[0]
+            if isinstance(right, ast.Constant) and right.value is None and isinstance(op, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+                name = dotted(left)
+                found = ['none', name] if name else None
+                return ['not', found] if found and isinstance(op, (ast.IsNot, ast.NotEq)) else found
+            def value(node, name):
+                key = simple_key(node)
+                return key if key and (isinstance(node, ast.Attribute) or name in ctx.get('rounds', ())) else None
+            if isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)):
+                name = dotted(left)
+                key = value(right, name) if name else None
+                found = ['eq', name, [key]] if key else None
+                return ['not', found] if found and isinstance(op, (ast.NotEq, ast.IsNot)) else found
+            if isinstance(op, (ast.In, ast.NotIn)):
+                name, found = dotted(left), None
+                if name and isinstance(right, (ast.Tuple, ast.List, ast.Set)):
+                    keys = [value(item, name) for item in right.elts]
+                    found = ['eq', name, keys[:12]] if keys and all(keys) else None
+                elif isinstance(left, ast.Constant) and dotted(right):
+                    key = value(left, dotted(right))
+                    found = ['has', dotted(right), [key]] if key else None
+                return ['not', found] if found and isinstance(op, ast.NotIn) else found
+            return None
+        name = dotted(test)
+        return ['on', name] if name else None
 
     def expr_items(expr):
         items = []
@@ -42376,15 +42543,15 @@ def index(source):
 
     def plain_step(node):
         if isinstance(node, ast.If):
-            head, test, arms, labels = expr_items(node.test), names_of(node.test), [block(node.body)], ['if']
+            head, test, arms, labels, checks = expr_items(node.test), names_of(node.test), [block(node.body)], ['if'], [check_of(node.test)]
             rest = node.orelse
             while len(rest) == 1 and isinstance(rest[0], ast.If):
                 head += expr_items(rest[0].test)
                 test += [n for n in names_of(rest[0].test) if n not in test]
-                arms.append(block(rest[0].body)); labels.append('elif')
+                arms.append(block(rest[0].body)); labels.append('elif'); checks.append(check_of(rest[0].test))
                 rest = rest[0].orelse
             arms.append(block(rest)); labels.append('else')
-            return head + ([['if', test[:3], arms, labels]] if any(arms) else [])
+            return head + ([['if', test[:3], arms, labels, [*checks, None]]] if any(arms) else [])
         if isinstance(node, (ast.For, ast.AsyncFor)):
             body = block(node.body)
             each = writes_into(node.iter, targets_of(node.target, [])) if body else []
@@ -42423,7 +42590,7 @@ def index(source):
                 if item in ctx['io']:
                     result.append(['io', item, *ctx['io'][item]])
             elif item[0] == 'if':
-                result.append(['if', item[1], [with_io(arm) for arm in item[2]], item[3]])
+                result.append(['if', item[1], [with_io(arm) for arm in item[2]], *item[3:]])
             elif item[0] == 'loop':
                 result.append(['loop', item[1], item[2], with_io(item[3])])
             elif item[0] == 'try':
@@ -42445,6 +42612,8 @@ def index(source):
                 names.add(sub.name)
         names.discard(selfname)
         ctx['locals'], ctx['self'], ctx['io'] = frozenset(names), selfname, {}
+        ctx['rounds'] = {name.id for sub in ast.walk(node) if isinstance(sub, (ast.For, ast.AsyncFor, ast.comprehension))
+            for name in ast.walk(sub.target) if isinstance(name, ast.Name)}
         for statement in node.body:
             calls_io(statement)
         shape = block(node.body)
@@ -42475,7 +42644,7 @@ function shapeIds(items, call, key2 = (value) => value) {
     }
     switch (item[0]) {
       case "if":
-        return [["if", item[1], item[2].map(seq), item[3]]];
+        return [["if", item[1], item[2].map(seq), ...item.slice(3)]];
       case "loop":
         return [["loop", item[1], item[2], seq(item[3])]];
       case "try":
@@ -42574,6 +42743,8 @@ var PythonAdapter = class extends StructureAdapter {
     for (const [owner, base, line] of result.bases) add("extends", owner, base, line);
     for (const [owner, registry2, line] of result.registers) add("registers", owner, registry2, line);
     for (const [owner, spec, line] of result.returns) add("returns", owner, spec, line);
+    for (const [owner, name, held, line] of result.holds ?? []) add("holds", owner, name, line, held);
+    for (const [owner, name, by, line] of result.picks ?? []) add("picks", owner, name, line, by);
     const shapes = /* @__PURE__ */ new Map();
     for (const [owner, shape] of result.shapes ?? []) if (entities[owner]) shapes.set(entities[owner].id, shapeIds(shape, (index) => callIds[index], Number));
     return { entities, relations, shapes };
@@ -42734,7 +42905,7 @@ async function listFiles(root, { maxFiles = 2e3, exclude = [], onDirectory = () 
 }
 
 // logic/facts.mjs
-var factsFormat = 9;
+var factsFormat = 10;
 var operationKinds = /* @__PURE__ */ new Set(["branch", "loop", "return", "await", "writes", "checks"]);
 var skippedKinds = /* @__PURE__ */ new Set(["artifact", "directory", "operation"]);
 function compactFile(meta3, { entities, relations, shapes }) {
@@ -42938,7 +43109,7 @@ function packFacts(files, maxChunkBytes = 9e5) {
 }
 
 // remote-plugin/connector.mjs
-var version2 = "0.8.4";
+var version2 = "0.8.5";
 var origin = new URL(process.env.DENEST_ORIGIN ?? "https://denest.ai");
 if (origin.href !== origin.origin + "/" || !(origin.protocol === "https:" || origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) throw Error("Invalid DENEST_ORIGIN");
 var endpoint = new URL(process.env.DENEST_MCP_PATH ?? "/api/mcp", origin);
@@ -42997,19 +43168,45 @@ async function profile() {
 }
 var SignInRequired = class extends Error {
 };
+var browserElsewhere = (env = process.env, platform = process.platform) => env.DENEST_SIGN_IN === "code" || env.DENEST_SIGN_IN !== "browser" && (!!(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY || env.CODESPACES || env.REMOTE_CONTAINERS || env.DEVCONTAINER) || platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.WSL_DISTRO_NAME);
+var pairCode = (state) => {
+  const letters = "BCDFGHJKLMNPQRSTVWXZ", code = [...createHash2("sha256").update("denest-pair:" + state).digest().subarray(0, 8)].map((byte) => letters[byte % letters.length]).join("");
+  return code.slice(0, 4) + "-" + code.slice(4);
+};
 var Remote = class {
   constructor({ allowSignIn = true } = {}) {
     this.connection = null;
     this.login = null;
     this.allowSignIn = allowSignIn;
+    this.elsewhere = browserElsewhere();
   }
   async open({ interactive = false } = {}) {
     if (this.connection) return this.connection;
     const { data, save } = this.profile ??= await profile();
     data.auth ??= {};
     const auth2 = data.auth;
-    let state, server, timer, callback;
-    if (interactive) {
+    let state, server, timer, callback, over = false;
+    const elsewhere = interactive ? this.elsewhere : !!auth2.elsewhere, handoff2 = origin.origin + "/auth/mcp/handoff";
+    if (interactive && elsewhere !== !!auth2.elsewhere) {
+      delete auth2.client;
+      auth2.elsewhere = elsewhere;
+      await save();
+    }
+    if (interactive && elsewhere) {
+      state = randomBytes(32).toString("base64url");
+      this.signInCode = pairCode(state);
+      callback = (async () => {
+        for (const until = Date.now() + 9e5; Date.now() < until && !over; ) {
+          await new Promise((done) => setTimeout(done, 2e3));
+          const answer2 = await fetch(origin.origin + "/auth/mcp/collect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) }).then((r) => r.status === 200 ? r.json() : null).catch(() => null);
+          if (answer2?.code) return answer2.code;
+        }
+        throw Error("Sign-in timed out");
+      })();
+      callback.catch(() => {
+      });
+    } else if (interactive) {
+      this.signInCode = null;
       state = randomBytes(24).toString("base64url");
       server = createServer();
       await new Promise((done, failed) => {
@@ -43047,7 +43244,7 @@ var Remote = class {
     }
     const provider = {
       get redirectUrl() {
-        return `http://127.0.0.1:${auth2.port ?? 49177}/callback`;
+        return elsewhere ? handoff2 : `http://127.0.0.1:${auth2.port ?? 49177}/callback`;
       },
       get clientMetadata() {
         return { client_name: "DeNest local reader", redirect_uris: [this.redirectUrl], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none", scope: "denest:mcp" };
@@ -43071,6 +43268,11 @@ var Remote = class {
       redirectToAuthorization: async (url2) => {
         if (!interactive) throw new SignInRequired("DeNest sign-in required");
         this.signInUrl = url2.href;
+        if (elsewhere) {
+          note(`Open this link in your browser: ${url2.href}
+[denest] Then type this code there: ${this.signInCode}`);
+          return;
+        }
         const [executable, ...args] = process.platform === "win32" ? ["rundll32.exe", "url.dll,FileProtocolHandler"] : [process.platform === "darwin" ? "open" : "xdg-open"];
         const child = spawn(executable, [...args, url2.href], { shell: false, windowsHide: true, stdio: "ignore" });
         child.on("error", () => {
@@ -43119,6 +43321,7 @@ var Remote = class {
       if (/401|Unauthorized/.test(error62.message) && !interactive) throw new SignInRequired("DeNest sign-in required");
       throw error62;
     } finally {
+      over = true;
       clearTimeout(timer);
       server?.close();
     }
@@ -43136,6 +43339,7 @@ var Remote = class {
       });
       this.login.catch((error63) => note("Sign-in failed: " + error63.message));
       const signedIn = await Promise.race([this.login.then(() => true, () => false), new Promise((done) => setTimeout(() => done(false), 2e4))]);
+      if (!signedIn && this.signInCode && this.signInUrl) throw Object.assign(Error(`DeNest needs a one-time sign-in. Show the developer both of these: open ${this.signInUrl} in any browser, sign in, and type the code ${this.signInCode}. When they say it is done, call this again.`), { signIn: true });
       if (!signedIn) throw Object.assign(Error("DeNest needs a one-time sign-in. A browser window opened" + (this.signInUrl ? ` (or open ${this.signInUrl})` : "") + ". Finish there, then try again."), { signIn: true });
       return (await this.open()).call(name, args);
     }
@@ -43344,8 +43548,13 @@ function serve({ root = process.env.DENEST_WORKSPACE ?? process.env.CLAUDE_PROJE
   tool(
     "status",
     "Connect DeNest for this workspace (one-time browser sign-in if needed), sync its code structure and return the project canvas link. Use to verify setup.",
-    { ...workspaceArg },
+    { remoteBrowser: external_exports.boolean().optional().describe("true when the developer's browser is on another computer than this agent (SSH, a container) and the sign-in page could not return here: signs in with a link and a short code"), ...workspaceArg },
     async (args) => {
+      if (args.remoteBrowser && !remote.elsewhere) {
+        remote.elsewhere = true;
+        remote.login = null;
+        remote.signInUrl = null;
+      }
       const current = await workspace(args.workspace), synced = await current.sync();
       current.watch();
       return `DeNest is ready. Project canvas: ${current.state.canvasUrl}
@@ -43528,7 +43737,7 @@ ${text2}`;
         if (!pipelineId) throw Error("Name the pipeline");
         return pipelineId;
       };
-      const result = args.action === "list" ? await remote.call("list_pipelines", { projectId }) : args.action === "rename" ? await remote.call("rename_pipeline", { projectId, pipelineId: need(), title: args.title ?? "" }) : args.action === "delete" ? await remote.call("delete_pipeline", { projectId, pipelineId: need() }) : args.action === "revert" ? await remote.call("revert_pipeline", { projectId, pipelineId: need(), version: args.version ?? "" }) : await remote.call("organize_pipelines", {
+      const result = args.action === "list" ? await remote.call("list_pipelines", { projectId }) : args.action === "rename" ? await remote.call("rename_pipeline", { projectId, pipelineId: need(), title: args.title ?? "" }) : args.action === "delete" && args.ids?.length ? await remote.call("organize_pipelines", { projectId, action: "delete", ids: [.../* @__PURE__ */ new Set([...pipelineId ? [pipelineId] : [], ...args.ids])] }) : args.action === "delete" ? await remote.call("delete_pipeline", { projectId, pipelineId: need() }) : args.action === "revert" ? await remote.call("revert_pipeline", { projectId, pipelineId: need(), version: args.version ?? "" }) : await remote.call("organize_pipelines", {
         projectId,
         action: args.action === "delete_items" ? "delete" : args.action,
         ids: args.ids ?? [],
@@ -43555,7 +43764,7 @@ ${text2}`;
     async (args) => {
       const current = await workspace(args.workspace);
       const result = await remote.call("map_inside", { projectId: current.state.projectId, pipelineId: pipelineOf(current, args.pipeline), nodeId: args.block });
-      return result.already ? "This block already has an inner level." : `Mapped inside as ${result.version}: ${(result.boxes ?? []).join(" \xB7 ")}`;
+      return result.already ? `This block is already open${result.level ? `: its inside is level '${result.level}'${result.boxes?.length ? ` (${result.boxes.slice(0, 12).join(" \xB7 ")})` : ""}. Read it with canvas_read; the developer opens it with a double-click` : ""}.` : `Mapped inside as ${result.version}: ${(result.boxes ?? []).join(" \xB7 ")}`;
     }
   );
   return server;
@@ -43847,6 +44056,7 @@ export {
   Remote,
   Workspace,
   answer,
+  browserElsewhere,
   findUnits,
   grepHint,
   indexGraph,
