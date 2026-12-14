@@ -43109,7 +43109,7 @@ function packFacts(files, maxChunkBytes = 9e5) {
 }
 
 // remote-plugin/connector.mjs
-var version2 = "0.8.5";
+var version2 = "0.8.6";
 var origin = new URL(process.env.DENEST_ORIGIN ?? "https://denest.ai");
 if (origin.href !== origin.origin + "/" || !(origin.protocol === "https:" || origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) throw Error("Invalid DENEST_ORIGIN");
 var endpoint = new URL(process.env.DENEST_MCP_PATH ?? "/api/mcp", origin);
@@ -43461,6 +43461,37 @@ function indexGraph(data) {
   }
   return { units, out, into };
 }
+async function checkEvidence(root, evidence, names) {
+  const texts = [];
+  for (const place of evidence) {
+    const [, path, from, to] = /^(.+?):(\d+)(?:-(\d+))?$/.exec(String(place).trim().replaceAll("\\", "/").replace(/^\.\//, "")) ?? [];
+    if (!path) throw Error(`Give evidence as path:line, from the project folder: ${place}`);
+    let text;
+    try {
+      text = await boundedRead(root, path);
+    } catch {
+      throw Error(`DeNest cannot read ${path}. Give the path from the project folder`);
+    }
+    const lines = text.split(/\r?\n/), first = Number(from), last = Math.min(Number(to ?? from), first + 60);
+    if (first < 1 || first > lines.length) throw Error(`${path} has only ${lines.length} lines`);
+    texts.push({ place: `${path}:${first}${last > first ? "-" + last : ""}`, lines: lines.slice(Math.max(0, first - 2), last + 1).filter((line) => !/^\s*(?:import\b|from\s+\S+\s+import\b|#|\/\/)/.test(line)) });
+  }
+  const has = (line, name) => new RegExp(`(?<![\\w$])${name.replace(/[$]/g, "\\$&")}(?![\\w$])`).test(line);
+  const named = (name) => texts.some(({ lines }) => lines.some((line) => has(line, name) && !new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:class|def|function)\\s+${name.replace(/[$]/g, "\\$&")}\\b`).test(line)));
+  return { places: texts.map((item) => item.place), named: names.map(named) };
+}
+function exactUnit(graph, query) {
+  const text = query.trim(), at = /^(.+):(\d+)$/.exec(text);
+  if (at) {
+    const unit = findUnits(graph, text.replaceAll("\\", "/"))[0];
+    if (!unit) throw Error(`Nothing is defined at ${text}`);
+    return unit;
+  }
+  const same = graph.units.filter((unit) => unit.qname === text), found = same.length ? same : graph.units.filter((unit) => unit.qname.endsWith("." + text) && unit.kind !== "module");
+  if (found.length === 1) return found[0];
+  if (!found.length) throw Error(`This project has no class or function named ${text}`);
+  throw Error(`Several are named ${text}; say which by path:line: ${found.slice(0, 8).map((unit) => `${unit.path}:${unit.start}`).join(", ")}`);
+}
 function findUnits(graph, query) {
   const text = query.trim().toLowerCase(), match = /^(.+):(\d+)$/.exec(query.trim());
   if (match) return graph.units.filter((unit) => unit.path === match[1] && unit.start <= Number(match[2]) && unit.end >= Number(match[2])).sort((a, b) => a.end - a.start - (b.end - b.start)).slice(0, 1);
@@ -43528,7 +43559,7 @@ function serve({ root = process.env.DENEST_WORKSPACE ?? process.env.CLAUDE_PROJE
     if (!workspaces.has(key2)) workspaces.set(key2, new Workspace(key2, remote).init());
     return workspaces.get(key2);
   };
-  const server = new McpServer({ name: "denest", version: version2 }, { instructions: "DeNest holds a resolved map of this workspace code structure. For any question about how code works, where something is defined, who calls what, what runs when something happens, or what a change affects, call trace, find, callers, callees or impact first. They answer in one call with exact path:line locations, so open only the lines you need instead of grepping and reading whole files. Use map to draw a flow on the DeNest canvas for the developer. Maps come only from map and Map Inside: never draw or complete a map yourself with canvas_edit. If a map misses parts, tell the developer what DeNest could not see (the map reply lists it), or map again with an intent that names the function or file to start from." });
+  const server = new McpServer({ name: "denest", version: version2 }, { instructions: "When the developer asks to map, draw, show or visualize something, always call map and give them its link: they want to see it on the DeNest canvas, and an answer in text is not a map. DeNest also holds a resolved map of this workspace code structure. For any other question about how code works, where something is defined, who calls what, what runs when something happens, or what a change affects, call trace, find, callers, callees or impact first. They answer in one call with exact path:line locations, so open only the lines you need instead of grepping and reading whole files. Maps come only from map and Map Inside: never draw or complete a map yourself with canvas_edit. If a map is wrong or could not tell what a call runs, find it in the code and use explain: you give the names, DeNest checks them and redraws the map. To start elsewhere, map again with an intent that names the function or file." });
   const text = (value) => ({ content: [{ type: "text", text: value }] });
   const tool = (name, description, schema, run) => server.registerTool(name, { description, inputSchema: schema }, async (args) => {
     try {
@@ -43563,7 +43594,7 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
   );
   tool(
     "map",
-    'Draw a map of this codebase on the DeNest canvas, built from code structure (no code leaves this machine). Without an intent: an overview of the whole project. With an intent: the flow it names, e.g. "how a job is queued and run". Returns the canvas link. Each map goes into a new pipeline unless one is given.',
+    'Draw a map of this codebase on the DeNest canvas and get its link. Use it whenever the developer says map, draw, show or visualize. Built from code structure (no code leaves this machine). Without an intent: an overview of the whole project. With an intent: the flow it names, e.g. "how a job is queued and run". Returns the canvas link. Each map goes into a new pipeline unless one is given.',
     { intent: external_exports.string().max(2e3).optional(), title: external_exports.string().max(100).optional(), pipeline: external_exports.string().max(100).optional().describe("Existing pipeline ID to propose into"), ...workspaceArg },
     async (args) => {
       const started = performance.now(), current = await workspace(args.workspace), synced = await current.sync();
@@ -43580,6 +43611,7 @@ ${synced.files} files mapped; ${synced.sent} changed files synced in ${(synced.e
         ...result.alternatives?.length ? [`Other starting points DeNest considered (map again naming one if this is not the flow you meant): ${result.alternatives.join("; ")}`] : [],
         ...synced.notes?.length ? ["Tell the developer: " + synced.notes.join(" ")] : [],
         ...result.notSeen ? [`What DeNest could not see: ${result.notSeen}`] : [],
+        ...result.unknown?.length ? [`Calls it could not tell (block, call, where): ${result.unknown.map((item) => `${item.block} ${item.call} in ${item.in} at ${item.at}`).join("; ")}`] : [],
         ...result.rule ? [result.rule] : []
       ].join("\n");
     }
@@ -43758,6 +43790,69 @@ ${text2}`;
     }
   );
   tool(
+    "explain",
+    "Tell DeNest what a call in the code really runs, when the map shows it as unknown or is wrong. Read the code yourself, then give names only: DeNest checks them against the lines you point at, keeps the fact for this project (every later map uses it) and redraws the map itself. Name the block (from canvas_read), or the function and the call in it. Use it when the developer asks about that part or says the map is wrong, not for every unknown. Also lists the facts given so far, or forgets one.",
+    {
+      action: external_exports.enum(["tell", "list", "forget"]).optional().describe("tell (default), list or forget"),
+      block: external_exports.string().max(100).optional().describe("Block ID of the call"),
+      in: external_exports.string().max(300).optional().describe("Without a block: the function the call is in, as Class.method or path:line"),
+      call: external_exports.string().max(200).optional().describe("Without a block: the call as written, e.g. self.heads or self.query_selection"),
+      runs: external_exports.array(external_exports.object({ code: external_exports.string().min(1).max(300).describe("Class, Class.method, function or path:line of this project"), key: external_exports.string().regex(/^[\w.-]{1,40}$/).optional().describe('Its key, when it is kept in a dictionary: "psd"') })).min(1).max(12).optional(),
+      decidedBy: external_exports.string().regex(/^[\w.]{1,80}$/).optional().describe("The name that decides which one runs, e.g. cfg.head_type"),
+      evidence: external_exports.array(external_exports.string().max(600)).max(5).optional().describe("path:line or path:from-to where the code shows it"),
+      developerSaid: external_exports.string().max(300).optional().describe("The developer's own words, when the fact comes from them"),
+      request: external_exports.string().max(100).optional().describe("The canvas request this answers"),
+      fact: external_exports.string().max(40).optional().describe("For forget: the fact ID"),
+      pipeline: external_exports.string().max(100).optional(),
+      ...workspaceArg
+    },
+    async (args) => {
+      const current = await ready(args), projectId = current.state.projectId, pipelineId = pipelineOf(current, args.pipeline);
+      const again = async () => {
+        current.state.graphVersion = null;
+        await current.refreshGraph().catch(() => {
+        });
+      };
+      const list = async () => (await remote.call("told_facts", { projectId })).facts.map((f) => `${f.id} ${f.call} in ${f.in}: ${f.runs.join(", ")}${f.by ? `, decided by ${f.by}` : ""} (${f.from === "developer" ? "from the developer" : "from the agent"}, ${f.checked ? "checked" : "not confirmed"}${f.stale ? "; its code is gone, so it is not used" : ""})`);
+      if (args.action === "list") {
+        const facts = await list();
+        return facts.length ? facts.join("\n") : "No facts were given for this project.";
+      }
+      if (args.action === "forget") {
+        if (!args.fact) throw Error("Name the fact to forget: " + ((await list()).join("; ") || "there are none"));
+        const result2 = await remote.call("forget_fact", { projectId, pipelineId, fact: args.fact });
+        await again();
+        return `Forgotten. ${result2.redrawn ? `The map was drawn again from the code: ${result2.canvasUrl}` : result2.note ?? ""}`;
+      }
+      if (!args.runs?.length) throw Error('Say what the call runs: runs: [{ code: "Class.method" }]');
+      if (!args.block && !(args.in && args.call)) throw Error("Name the block, or the function (in) and the call in it (call)");
+      const units = args.runs.map((run) => exactUnit(current.graph, run.code)), inside = args.block ? null : exactUnit(current.graph, args.in);
+      const proof = (unit) => ["forward", "__call__", "__init__", "constructor"].includes(unit.name) ? unit.qname.split(".").at(-2) ?? unit.name : unit.name;
+      const checked = await checkEvidence(current.root, args.evidence ?? [], units.map(proof));
+      const of = (unit) => ({ path: unit.path, name: unit.qname, line: unit.start });
+      const result = await remote.call("explain", {
+        projectId,
+        pipelineId,
+        ...args.block ? { nodeId: args.block } : { call: { in: of(inside), name: args.call } },
+        runs: units.map((unit, i) => ({ ...of(unit), ...args.runs[i].key ? { key: args.runs[i].key } : {}, checked: checked.named[i] })),
+        ...args.decidedBy ? { by: args.decidedBy } : {},
+        evidence: checked.places,
+        from: args.developerSaid ? "developer" : "agent",
+        ...args.developerSaid ? { words: args.developerSaid } : {},
+        ...args.request ? { requestId: args.request } : {}
+      });
+      await again();
+      return [
+        `DeNest understood: ${result.understood}.`,
+        result.checked ? `Checked in the code at ${checked.places.join(", ")}.` : `Not confirmed: ${result.unconfirmed.join(", ")} ${result.unconfirmed.length > 1 ? "are" : "is"} not named at ${checked.places.length ? checked.places.join(", ") : "any line you gave"}. The map marks it as not certain. If a line shows it, call explain again with that evidence.`,
+        !result.redrawn ? result.note : !result.applied ? `The new map waits for the developer's review, because changes to the code are still open: ${result.canvasUrl}` : result.changed ? `The map was drawn again: ${result.canvasUrl}` : `The fact is kept, but nothing on this map changed. Check that the call is on this map and that its name is right: ${result.canvasUrl}`,
+        ...result.logic?.length ? result.logic.slice(0, 20).map((line) => "  " + line) : [],
+        ...args.request ? ["The canvas request is answered; nothing more to mark."] : [],
+        "Tell the developer what DeNest understood, in one sentence, and ask whether it is right."
+      ].join("\n");
+    }
+  );
+  tool(
     "map_inside",
     "Open a block's inner level on the canvas, mapped by the server from the code behind it (blocks made by map, or with a code reference).",
     { block: external_exports.string().min(1).max(100).describe("Block ID"), pipeline: external_exports.string().max(100).optional(), ...workspaceArg },
@@ -43866,7 +43961,8 @@ var canvasCommandHelp = [
   "addLink {label, target: {node, level?, pipeline?}, from?, to?} (dashed stand-in for a block shown elsewhere)",
   "styleLayerNode {layer: 'logic', id, style: {shape?: 'box', bg?: '#rrggbb', fg?: '#rrggbb'}} (a Logic block's look; {} resets it)",
   "styleLayerEdge {layer: 'logic', id, style: {color?: '#rrggbb', line?: 'solid'|'dashed'|'dotted'}} (a Logic arrow's look; {} resets it)",
-  "moveLayerNodes {layer: 'logic', ids, dx, dy} (where Logic blocks sit; their arrows re-route)"
+  "moveLayerNodes {layer: 'logic', ids, dx, dy} (where Logic blocks sit; their arrows re-route)",
+  "updateLayerNode {id, patch: {label?, desc?}} and updateLayerGroup {id, patch: {label?, desc?, folded?}} (the name and description of a Logic block or group, when the developer asks; what it runs is corrected with explain)"
 ].join("; ");
 function outline(graph, only) {
   const levels = [["root", graph], ...Object.entries(graph.subgraphs ?? {})].filter(([key2]) => !only || key2 === only);
@@ -43894,7 +43990,7 @@ function logicText(graph, only) {
       const outs = logic.edges.filter((e) => e.from === n.id && e.to !== n.id).map((e) => `${e.label || (e.kind === "fail" ? "fails" : "\xB7")} \u2192 ${name(e.to)}`);
       const around = logic.edges.filter((e) => e.from === n.id && e.to === n.id).map((e) => e.label);
       const kind = n.by === "user" ? "developer's sketch" : n.removed ? "marked to remove" : { input: "in", portal: n.portal === "in" ? "from one level up" : "to one level up", result: "result", error: "error end", region: "part", library: "library", component: "object call", store: "stored" }[n.kind];
-      return `  ${n.id} ${n.label}${kind ? ` (${kind})` : ""}${n.child ? " \u25B8 " + n.child : ""}${n.when ? ` [${n.when}]` : ""}${n.ref ? " @ " + n.ref : ""}${frames.has(n.id) ? ` {${frames.get(n.id).join(" / ")}}` : ""}${ins.length ? " | in: " + ins.join("; ") : ""}${outs.length ? " | out: " + outs.join("; ") : ""}${around.length ? " | goes around again: " + around.join(", ") : ""}`;
+      return `  ${n.id} ${n.label}${kind ? ` (${kind})` : ""}${n.child ? " \u25B8 " + n.child : ""}${n.when ? ` [${n.when}]` : ""}${n.ref ? " @ " + n.ref : ""}${n.told ? ` (told by ${n.told.from === "developer" ? "the developer" : "an agent"}, ${n.told.checked ? "checked" : "not confirmed"}; fact ${n.told.id})` : ""}${frames.has(n.id) ? ` {${frames.get(n.id).join(" / ")}}` : ""}${ins.length ? " | in: " + ins.join("; ") : ""}${outs.length ? " | out: " + outs.join("; ") : ""}${around.length ? " | goes around again: " + around.join(", ") : ""}`;
     })].join("\n");
   }).join("\n");
 }
@@ -43934,8 +44030,12 @@ function formatRequests(context) {
   return [
     `Pipeline ${context.pipelineId} at ${context.version}. Canvas: ${context.canvasUrl}`,
     ...context.requests.map((request) => [
-      `Request ${request.id} (${request.type})${request.fromChat ? " (canvas edits sent with the developer's chat message)" : ""}${request.text ? ": " + request.text : ""}`,
-      ...request.blocks.map((block) => `  - ${block.label} [${block.id}]${block.code ? ` \u2192 ${block.code.name} at ${block.code.at}; calls ${block.code.calls.slice(0, 3).join("; ") || "nothing"}; called by ${block.code.calledBy.slice(0, 3).join("; ") || "nothing"}` : block.ref ? ` \u2192 ${block.ref}` : ""}`),
+      request.type === "explain" ? [
+        `Request ${request.id} (question about the map, not a code change)${request.text ? `: the developer says the map is wrong here: "${request.text}"` : ": the developer asks what runs here"}`,
+        ...request.asked ? [`  - the call ${request.asked.call} in ${request.asked.in} at ${request.asked.at}; the map shows "${request.asked.shows}"${request.asked.unknown ? ", because DeNest could not tell" : ""}`] : [],
+        `  Read the code there and answer with explain (block ${request.blocks[0]?.id ?? ""}, pipeline ${context.pipelineId}, request ${request.id}${request.text ? ", developerSaid" : ""}). Change no code. No plan or approval is needed. If the code shows the map is right, say so with complete_request.`
+      ].join("\n") : `Request ${request.id} (${request.type})${request.fromChat ? " (canvas edits sent with the developer's chat message)" : ""}${request.text ? ": " + request.text : ""}`,
+      ...(request.type === "explain" ? [] : request.blocks).map((block) => `  - ${block.label} [${block.id}]${block.code ? ` \u2192 ${block.code.name} at ${block.code.at}; calls ${block.code.calls.slice(0, 3).join("; ") || "nothing"}; called by ${block.code.calledBy.slice(0, 3).join("; ") || "nothing"}` : block.ref ? ` \u2192 ${block.ref}` : ""}`),
       ...sketchLines(request.brief?.sketch),
       ...(request.brief?.notes ?? []).slice(0, 5).map((item) => `  note: ${item.text}`),
       ...(request.brief?.blockNotes ?? []).slice(0, 5).map((item) => `  note on ${item.label}: ${item.text}`),
@@ -44057,6 +44157,7 @@ export {
   Workspace,
   answer,
   browserElsewhere,
+  checkEvidence,
   findUnits,
   grepHint,
   indexGraph,

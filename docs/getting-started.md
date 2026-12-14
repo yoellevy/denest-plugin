@@ -47,6 +47,16 @@ The first time, a browser window opens for a one-time sign-in. Then you get a li
 
 Moving blocks, colors, names, notes and folding groups only change the map, never your code.
 
+## When the map is wrong or incomplete
+
+DeNest reads code without running it, so it cannot always tell what a call runs, for example when a config file picks the class. Such a block says **not known**.
+
+- **Ask your agent what runs here:** select the block and press the button. Your agent finds it in the code and tells DeNest. DeNest checks that the names are really there, draws the map again, and remembers it for later maps.
+- **Map is wrong here:** say what is wrong in your own words ("there are 4 heads, not 2"). Your agent looks at the code and DeNest repeats what it understood.
+- **Forget this** takes such a fact away again.
+
+This never changes your code.
+
 ## What leaves your computer
 
 | | |
