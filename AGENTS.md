@@ -8,8 +8,9 @@ This repository bundles one shared set of DeNest skills and the local reader ([s
 
 ## Connecting any coding agent (without a dedicated plugin loader)
 
-1. **MCP server (choose one):**
-   - **Local reader (stdio, code stays local):** `node <plugin-dir>/scripts/connector.mjs serve`
-   - **Hosted MCP (Streamable HTTP + OAuth):** `https://denest.ai/api/mcp`
+In Claude Code, install the plugin (`claude plugin marketplace add yoellevy/denest-plugin`, then `claude plugin install denest@denest`). Do not add an MCP server by hand.
+
+1. **MCP server:** the local reader, over stdio: `node <plugin-dir>/scripts/connector.mjs serve --workspace <project-folder>`. It reads the code on this computer and sends only structure.
+   Do not add `https://denest.ai/api/mcp` directly. It cannot read code, so it cannot map a project. Only Codex (through this plugin) and ChatGPT connect to it.
 2. **Skills / instructions:** load [skills/](skills/) (or point your agent at [skills/denest/SKILL.md](skills/denest/SKILL.md)).
 3. **CLI fallback (no MCP tools):** run `node <plugin-dir>/scripts/connector.mjs check --workspace <folder>` to verify readability, or `node <plugin-dir>/scripts/connector.mjs map --workspace <folder> [--intent "<flow>"]` to sync and return the `canvasUrl`.

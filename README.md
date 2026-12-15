@@ -14,9 +14,22 @@ In Claude Code, run `/plugin marketplace add yoellevy/denest-plugin`, then `/plu
 
 In **Antigravity**, clone or place this repo at `~/.gemini/config/plugins/denest` (or `.agents/plugins/denest` in your project, or point `plugins.json` at its parent folder). Antigravity loads `plugin.json`, `mcp_config.json`, `hooks.json`, and `skills/` natively—ask your agent to "map this project with DeNest" and finish the one-time browser sign-in.
 
-In **Cursor**, clone or place this repo at `~/.cursor/plugins/local/denest` (Cursor loads `.cursor-plugin/plugin.json`, `mcp.json`, and `skills/`), or add `https://denest.ai/api/mcp` / `node <plugin>/scripts/connector.mjs serve` in `.cursor/mcp.json`.
+**Do not add `https://denest.ai/api/mcp` by hand** in Claude Code, Cursor or VS Code. That address alone cannot read your code, so it cannot map your project, and Cursor and VS Code cannot sign in through it. If you already added it, see [Connection problems](docs/getting-started.md#connection-problems).
 
-For **any other coding agent**, follow [AGENTS.md](AGENTS.md): connect MCP to `node <plugin>/scripts/connector.mjs serve` (local stdio) or `https://denest.ai/api/mcp` (hosted OAuth) and load `skills/denest/SKILL.md`.
+In **Cursor** (experimental, not fully tested), clone this repo and add the local reader to `.cursor/mcp.json` in your project:
+
+```json
+{
+  "mcpServers": {
+    "denest": {
+      "command": "node",
+      "args": ["<plugin folder>/scripts/connector.mjs", "serve", "--workspace", "<your project folder>"]
+    }
+  }
+}
+```
+
+For **any other coding agent**, follow [AGENTS.md](AGENTS.md): connect MCP to the local reader, `node <plugin>/scripts/connector.mjs serve --workspace <your project folder>`, and load `skills/denest/SKILL.md`.
 
 For Codex on a new PC:
 

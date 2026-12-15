@@ -36,6 +36,20 @@ The first time, a browser window opens for a one-time sign-in. Then you get a li
 
 **Working over SSH or in a container?** Your agent shows a link and a short code instead. Open the link in the browser on your own computer, sign in, type the code, and tell the agent you are done. If it opened a browser page that could not load, tell the agent: "my browser is on another computer".
 
+### Connection problems
+
+In a terminal, on the computer where your code is, run:
+
+```
+claude plugin list
+claude mcp list
+```
+
+- **"Needs authentication" next to `https://denest.ai/api/mcp`:** the web address was added by hand. It cannot read your code. Remove it with `claude mcp remove <its name>`, install the plugin as above, and restart Claude Code.
+- **No `denest@denest` in the plugin list:** install the plugin as above. If it is there but old, run `claude plugin marketplace update denest`, then `claude plugin update denest@denest`, and restart.
+- **Sign-in asks for an OpenRouter key:** your email is not on the preview list, or you signed in with another one. Tell the person who invited you which Google email you use.
+- **Anything else:** send the exact text of the error to the person who invited you.
+
 ## Your first change
 
 1. **Look.** Double-click a block marked "inside" to open it. Arrows carry the names of the data.
